@@ -1,0 +1,6 @@
+{
+  "name": "债盾 · 可转债临期套利助手",
+  "description": "基于市场水位、临期刚兑保护、负时间价值看涨期权与白衣骑士排雷框架的A股可转债套利分析与仓位风控Android应用。",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
