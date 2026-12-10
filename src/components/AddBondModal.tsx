@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import {
   AssetBacking,
   CashFlowTrend,
@@ -79,18 +79,26 @@ export const AddBondModal: React.FC<AddBondModalProps> = ({ open, onClose, onSav
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg max-h-[90vh] bg-white dark:bg-[#121A26] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden shadow-2xl"
+        className="w-full sm:max-w-lg max-h-[92vh] bg-white dark:bg-[#121A26] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            手动录入可转债（即时套利打分）
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="返回上一级"
+            className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <h2 className="flex-1 text-base font-semibold text-slate-900 dark:text-white truncate">
+            手动录入可转债
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭弹窗"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="hidden sm:flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="w-5 h-5" />
           </button>

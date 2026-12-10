@@ -54,7 +54,7 @@ jobs:
 
       - name: Install Capacitor Android toolchain
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/app@7 @capacitor/cli@7 @capacitor/android@7
 
       - name: Generate and sync Capacitor Android project
         run: |

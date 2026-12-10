@@ -5,35 +5,36 @@ import {
   Download,
   FileSpreadsheet,
   GitBranch,
-  RotateCcw,
+  RefreshCw,
   Smartphone,
   Upload,
 } from 'lucide-react';
 import { ConvertibleBond, parseJisiluText } from '../engine/strategyEngine';
+import { SyncMeta } from '../hooks/useBondStore';
 
 interface ImportAndBuildViewProps {
   bonds: ConvertibleBond[];
+  syncMeta: SyncMeta | null;
+  isSyncing: boolean;
   onImportBonds: (incoming: ConvertibleBond[], mode: 'merge' | 'replace') => void;
-  onResetSamples: () => void;
+  onForceRefreshLive: () => void;
   onGoToScreener: () => void;
 }
 
 const SAMPLE_PASTE_TEMPLATE = `代码,名称,现价,到期收益率,剩余年限,溢价率,转股价,每股净资产,行业,到期赎回价
-110085,通22转债,104.85,3.92%,0.92,46.8%,34.28,11.42,光伏多晶硅,108.5
-113625,江山转债,103.60,4.86%,0.78,58.2%,41.50,9.85,家居建材,110.0
-110081,闻泰转债,96.40,12.65%,0.89,64.0%,52.30,28.40,半导体ODM,108.0`;
+127049,希望转2,102.88,4.51%,0.89,51.5%,10.60,5.20,农牧周期,108.0
+113627,太平转债,108.46,2.41%,0.59,103.0%,48.20,10.50,消费制造,110.0`;
 
-const GIT_COMMANDS = `git init
-git add .
-git commit -m "feat: 可转债套利建议 Android App"
-git branch -M main
-git remote add origin https://github.com/你的用户名/cbond-arbitrage-android.git
-git push -u origin main`;
+const GIT_COMMANDS = `git add .
+git commit -m "fix: 实时数据源与安卓布局/返回键修复"
+git push`;
 
 export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
   bonds,
+  syncMeta,
+  isSyncing,
   onImportBonds,
-  onResetSamples,
+  onForceRefreshLive,
   onGoToScreener,
 }) => {
   const [rawText, setRawText] = useState('');
@@ -57,7 +58,7 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
       type: 'success',
       message: `已成功${importMode === 'replace' ? '覆盖导入' : '合并导入'} ${parsed.length} 只转债${
         errors.length > 0 ? `（跳过 ${errors.length} 行格式异常）` : ''
-      }，并已完成五维策略评分。`,
+      }。`,
     });
     setRawText('');
   };
@@ -77,7 +78,7 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
 
   const handleExportCsv = () => {
     const header =
-      '代码,名称,现价,到期收益率(%),剩余年限,溢价率(%),转股价,每股净资产,行业,到期赎回价';
+      '代码,名称,现价,到期收益率(%),剩余年限,溢价率(%),转股价,每股净资产,正股,到期赎回价';
     const lines = bonds.map((b) =>
       [
         b.code,
@@ -88,7 +89,7 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
         b.premiumRate,
         b.convertPrice,
         b.bvps,
-        b.industry,
+        b.stockName,
         b.redemptionPrice,
       ].join(',')
     );
@@ -97,7 +98,7 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `cbond-arbitrage-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `cbond-live-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -108,35 +109,30 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
       setCopiedGit(true);
       setTimeout(() => setCopiedGit(false), 2000);
     } catch {
-      // ignore clipboard error in restricted webview
+      // ignore
     }
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* 左侧：集思录实操工作流与数据一键导入 */}
-      <section className="lg:col-span-7 rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-5">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span>规则④实操接口</span>
-            <span aria-hidden="true">·</span>
-            <span>离线本地存储</span>
-          </div>
-          <h2 className="mt-1 text-base font-semibold text-slate-900 dark:text-white">
-            集思录转债数据导入器
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 min-w-0">
+      {/* 左侧：实时行情源状态 + 集思录会员 CSV 补充导入 */}
+      <section className="lg:col-span-7 min-w-0 rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-5 overflow-hidden">
+        <div className="space-y-2">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            实时行情数据源与集思录导入
           </h2>
-          <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            按规则④操作：注册集思录并开通 8 元/周会员 → 进入“转债数据”按到期收益率排序 → 复制或导出 CSV 粘贴至下方，应用自动计算负时间价值期权路径与 500 张娱乐仓红线。
+          <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            应用默认直连「东方财富在市转债档案 + 同花顺最新转股价 + 腾讯实时行情 + 集思录全市场中位数」，自动剔除已退市或未上市标的。您也可随时粘贴集思录 8 元周卡导出的 CSV 进一步补充字段。
           </p>
-        </div>
-
-        <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3.5 text-xs text-slate-600 dark:text-slate-300 space-y-1">
-          <div className="font-semibold text-slate-800 dark:text-slate-200">
-            标准列顺序（支持逗号 CSV 或 Excel/集思录 Tab 直接粘贴）：
-          </div>
-          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-            代码, 名称, 现价, 到期收益率, 剩余年限, 溢价率, 转股价, 每股净资产, 行业, 到期赎回价
-          </div>
+          {syncMeta && (
+            <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 text-xs text-slate-600 dark:text-slate-300 space-y-1">
+              <div>
+                当前在市标的：<strong className="font-mono tabular-nums">{syncMeta.activeCount}</strong> 只
+              </div>
+              <div className="break-words">数据来源：{syncMeta.sourceLabel}</div>
+              <div>最近更新：<span className="font-mono tabular-nums">{syncMeta.fetchedAt}</span></div>
+            </div>
+          )}
         </div>
 
         <div className="space-y-3">
@@ -145,24 +141,24 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
               <button
                 type="button"
                 onClick={() => setImportMode('merge')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
                   importMode === 'merge'
                     ? 'bg-white dark:bg-[#1B2636] text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
-                按代码合并更新
+                合并更新
               </button>
               <button
                 type="button"
                 onClick={() => setImportMode('replace')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
                   importMode === 'replace'
                     ? 'bg-white dark:bg-[#1B2636] text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
-                清空并覆盖
+                清空覆盖
               </button>
             </div>
 
@@ -170,11 +166,11 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
               <button
                 type="button"
                 onClick={() => setRawText(SAMPLE_PASTE_TEMPLATE)}
-                className="min-h-[36px] px-2.5 py-1 text-xs font-medium text-[#0F4C81] dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                className="min-h-[36px] px-2.5 py-1 text-xs font-medium text-[#0F4C81] dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
               >
-                填入示例格式
+                示例格式
               </button>
-              <label className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+              <label className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer">
                 <Upload className="w-3.5 h-3.5" />
                 上传 CSV
                 <input
@@ -188,16 +184,16 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
           </div>
 
           <textarea
-            rows={7}
+            rows={5}
             value={rawText}
             onChange={(e) => setRawText(e.target.value)}
-            placeholder="在此粘贴从集思录复制的转债行情数据..."
-            className="w-full p-3.5 text-xs font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0D141F] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#0F4C81]"
+            placeholder="可选：在此粘贴集思录复制的转债行情（代码,名称,现价,到期收益率,剩余年限...）"
+            className="w-full p-3 text-xs font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0D141F] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#0F4C81]"
           />
 
           {feedback && (
             <div
-              className={`rounded-xl p-3 text-xs flex items-center justify-between gap-2 ${
+              className={`rounded-xl p-3 text-xs flex flex-wrap items-center justify-between gap-2 ${
                 feedback.type === 'success'
                   ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
                   : 'bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-900'
@@ -216,91 +212,74 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                导出当前库 CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onResetSamples();
-                  setFeedback({ type: 'success', message: '已恢复内置示例样本库与默认水位参数。' });
-                }}
-                className="inline-flex items-center gap-1.5 min-h-[42px] px-3 py-2 text-xs font-medium rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                恢复内置样本
-              </button>
-            </div>
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={onForceRefreshLive}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              拉取最新实盘行情
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              导出 CSV
+            </button>
 
             <button
               type="button"
               onClick={handleParseAndImport}
               disabled={!rawText.trim()}
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-5 py-2 text-sm font-medium rounded-xl bg-[#0F4C81] text-white hover:bg-[#0c3d68] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 text-xs font-medium rounded-xl bg-[#0F4C81] text-white hover:bg-[#0c3d68] disabled:opacity-40"
             >
-              解析并运行策略评估
+              解析导入
             </button>
           </div>
         </div>
       </section>
 
-      {/* 右侧：GitHub 推送自动构建 Android APK 流水线 */}
-      <section className="lg:col-span-5 rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-5">
+      {/* 右侧：GitHub 推送自动打包 APK */}
+      <section className="lg:col-span-5 min-w-0 rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-4 overflow-hidden">
         <div>
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <Smartphone className="w-3.5 h-3.5 text-[#0F4C81] dark:text-sky-400" />
+          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <Smartphone className="w-3.5 h-3.5 text-[#0F4C81] dark:text-sky-400 shrink-0" />
             <span>Android APK 云端构建就绪</span>
           </div>
           <h2 className="mt-1 text-base font-semibold text-slate-900 dark:text-white">
             推送 GitHub 自动打包 APK
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            工程已预置 Capacitor 封装配置与 GitHub Actions 构建流水线，推送到 GitHub 后自动产出可直接安装的安卓安装包，纯本地离线运行，零外部密钥依赖。
+            已开启原生 CapacitorHttp 直连行情与 Android 15 安全区边距，并接入原生返回键栈管理，推送到 GitHub 自动产出最新 APK。
           </p>
         </div>
 
-        {/* 预置构建配置文件清单 */}
         <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0D141F] text-xs">
           <div className="p-3 flex items-center justify-between gap-2">
-            <div>
-              <div className="font-mono font-medium text-slate-800 dark:text-slate-200">
+            <div className="min-w-0">
+              <div className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
                 capacitor.config.json
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                包名 com.cbond.arbitrage · 应用名 债盾转债套利
+              <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                CapacitorHttp + Edge-to-Edge 安全边距
               </div>
             </div>
             <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
-              已就绪
+              已启用
             </span>
           </div>
           <div className="p-3 flex items-center justify-between gap-2">
-            <div>
-              <div className="font-mono font-medium text-slate-800 dark:text-slate-200">
+            <div className="min-w-0">
+              <div className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
                 .github/workflows/build-apk.yml
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                Node 22 + JDK 21 + Android SDK → Gradle assembleDebug
-              </div>
-            </div>
-            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
-              已就绪
-            </span>
-          </div>
-          <div className="p-3 flex items-center justify-between gap-2">
-            <div>
-              <div className="font-mono font-medium text-slate-800 dark:text-slate-200">
-                BUILD_APK.md
-              </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                包含推送、Actions 下载与 Tag 自动发版说明
+              <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                Capacitor 7 + @capacitor/app + Gradle
               </div>
             </div>
             <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
@@ -309,52 +288,29 @@ export const ImportAndBuildView: React.FC<ImportAndBuildViewProps> = ({
           </div>
         </div>
 
-        {/* 三步构建流程 */}
-        <ol className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
-          <li className="flex items-start gap-2.5">
-            <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono text-[11px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-              1
-            </span>
-            <span>导出项目代码并在本地目录执行下方 Git 命令推送至你的 GitHub 仓库。</span>
-          </li>
-          <li className="flex items-start gap-2.5">
-            <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono text-[11px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-              2
-            </span>
-            <span>进入 GitHub 仓库的 <strong>Actions</strong> 标签页，等待 <strong>Build Android APK</strong> 自动编译完成（约 3~5 分钟）。</span>
-          </li>
-          <li className="flex items-start gap-2.5">
-            <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono text-[11px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-              3
-            </span>
-            <span>在 Artifacts 下载 <strong>cbond-arbitrage-android-apk</strong>，解压得到 <code className="font-mono text-slate-800 dark:text-slate-200">cbond-arbitrage-debug.apk</code> 安装到安卓手机。</span>
-          </li>
-        </ol>
-
-        {/* 一键复制 Git 推送命令 */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
               <GitBranch className="w-3.5 h-3.5" />
-              推送至 GitHub 命令
+              推送命令
             </span>
             <button
               type="button"
               onClick={handleCopyGit}
-              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 text-xs font-medium text-[#0F4C81] dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 text-xs font-medium text-[#0F4C81] dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
             >
               {copiedGit ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedGit ? '已复制' : '复制命令'}
+              {copiedGit ? '已复制' : '复制'}
             </button>
           </div>
-          <pre className="p-3.5 rounded-xl bg-slate-900 text-slate-100 text-[11px] font-mono overflow-x-auto leading-relaxed">
+          <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] font-mono whitespace-pre-wrap break-all leading-relaxed">
             {GIT_COMMANDS}
           </pre>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-          <Download className="w-3.5 h-3.5 shrink-0" />
-          <span>支持推送 v1.0.0 等版本标签，GitHub Actions 将自动在 Releases 页面附带 APK 直接下载链接。</span>
+        <div className="flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <Download className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span>在 GitHub 仓库 Actions → Build Android APK → Artifacts 中下载 cbond-arbitrage-android-apk 解压安装。</span>
         </div>
       </section>
     </div>

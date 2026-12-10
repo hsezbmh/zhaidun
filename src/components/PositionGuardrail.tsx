@@ -95,7 +95,13 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
     };
   }, [rows, totalCapitalWan]);
 
-  const availableToAdd = bonds.filter((b) => !positions.some((p) => p.bondId === b.id));
+  // 优先展示正收益率标的前 80 只供下拉选择，避免超长下拉卡顿
+  const availableToAdd = useMemo(() => {
+    return bonds
+      .filter((b) => !positions.some((p) => p.bondId === b.id))
+      .sort((a, b) => b.ytm - a.ytm)
+      .slice(0, 80);
+  }, [bonds, positions]);
 
   const handleAddBond = () => {
     const targetId = selectedAddBondId || availableToAdd[0]?.id;
@@ -108,20 +114,20 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* 顶部资金规模与组合风控总览 */}
-      <section className="rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
+    <div className="space-y-5 min-w-0">
+      {/* 资金规模与组合风控总览 */}
+      <section className="rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-4 overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              仓位红线与娱乐仓风控测算器
+              仓位红线与娱乐仓风控测算
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              自动校验规则③（YTM&gt;10% 单户强制 ≤ 500 张）与规则⑤排雷红线，避免高危债重仓踩雷
+              自动校验规则③（YTM&gt;10% 单户强制 ≤ 500 张）与规则⑤排雷红线
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
             <label className="text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
               计划总资金(万元)
             </label>
@@ -134,100 +140,101 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                 const v = Number(e.target.value);
                 if (Number.isFinite(v) && v > 0) onChangeTotalCapitalWan(v);
               }}
-              className="w-28 min-h-[40px] px-3 py-1.5 text-sm font-mono font-bold tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-900 dark:text-white text-right focus:outline-none focus:border-[#0F4C81]"
+              className="w-24 min-h-[40px] px-2.5 py-1.5 text-sm font-mono font-bold tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-900 dark:text-white text-right focus:outline-none focus:border-[#0F4C81]"
             />
           </div>
         </div>
 
-        {/* 4项关键组合KPI */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3.5">
-            <div className="text-xs text-slate-500 dark:text-slate-400">已规划市值 / 仓位</div>
-            <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 min-w-0">
+            <div className="text-[11px] text-slate-500">已规划市值</div>
+            <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white truncate">
               {summary.totalAllocatedWan.toFixed(2)}万
             </div>
-            <div className="mt-0.5 text-xs font-mono tabular-nums text-slate-500">
-              占总资金 {summary.positionRatioPct.toFixed(1)}%
+            <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500">
+              占比 {summary.positionRatioPct.toFixed(1)}%
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3.5">
-            <div className="text-xs text-slate-500 dark:text-slate-400">组合加权 YTM</div>
-            <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+          <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 min-w-0">
+            <div className="text-[11px] text-slate-500">组合加权 YTM</div>
+            <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 truncate">
               {summary.weightedYtm >= 0 ? '+' : ''}
               {summary.weightedYtm.toFixed(2)}%
             </div>
-            <div className="mt-0.5 text-xs font-mono tabular-nums text-slate-500">
-              折合年化底薪 ≈ {summary.annualExpectedYieldWan.toFixed(2)}万
+            <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 truncate">
+              年化 ≈ {summary.annualExpectedYieldWan.toFixed(2)}万
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3.5">
-            <div className="text-xs text-slate-500 dark:text-slate-400">加权剩余久期</div>
-            <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 min-w-0">
+            <div className="text-[11px] text-slate-500">加权剩余久期</div>
+            <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
               {summary.weightedYears.toFixed(2)}年
             </div>
-            <div className="mt-0.5 text-xs text-slate-500">
-              {summary.weightedYears <= 1.05 ? '临期兑付保护强' : '建议缩短至1年附近'}
+            <div className="mt-0.5 text-[11px] text-slate-500 truncate">
+              {summary.weightedYears <= 1.05 ? '临期保护强' : '建议≤1年临期'}
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3.5">
-            <div className="text-xs text-slate-500 dark:text-slate-400">红线风控状态</div>
+          <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 min-w-0">
+            <div className="text-[11px] text-slate-500">红线风控状态</div>
             <div
-              className={`mt-1.5 text-xl font-bold ${
+              className={`mt-1 text-lg sm:text-xl font-bold truncate ${
                 summary.violationCount > 0
                   ? 'text-rose-700 dark:text-rose-400'
                   : 'text-emerald-700 dark:text-emerald-400'
               }`}
             >
-              {summary.violationCount > 0 ? `${summary.violationCount} 项超限` : '全部合规'}
+              {summary.violationCount > 0 ? `${summary.violationCount}项超限` : '全部合规'}
             </div>
-            <div className="mt-0.5 text-xs font-mono tabular-nums text-slate-500">
-              高危娱乐仓占比 {summary.highRiskRatioPct.toFixed(1)}%
+            <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 truncate">
+              高危仓 {summary.highRiskRatioPct.toFixed(1)}%
             </div>
           </div>
         </div>
       </section>
 
-      {/* 添加转债到建仓清单 */}
+      {/* 添加在市转债到建仓清单（严格限制宽度防 select 撑破屏幕） */}
       {availableToAdd.length > 0 && (
-        <section className="rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          <select
-            value={selectedAddBondId || availableToAdd[0]?.id || ''}
-            onChange={(e) => setSelectedAddBondId(e.target.value)}
-            aria-label="选择要加入组合测算的转债"
-            className="flex-1 min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-800 dark:text-slate-100"
-          >
-            {availableToAdd.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name} ({b.code}) · 现价 {b.price.toFixed(2)}元 · YTM {b.ytm.toFixed(2)}% · 剩{b.remainingYears.toFixed(2)}年
-              </option>
-            ))}
-          </select>
+        <section className="rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 overflow-hidden">
+          <div className="flex-1 min-w-0">
+            <select
+              value={selectedAddBondId || availableToAdd[0]?.id || ''}
+              onChange={(e) => setSelectedAddBondId(e.target.value)}
+              aria-label="选择要加入组合测算的转债"
+              className="w-full max-w-full min-h-[42px] px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-800 dark:text-slate-100 truncate"
+            >
+              {availableToAdd.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}({b.code}) {b.price.toFixed(2)}元 · YTM {b.ytm.toFixed(1)}%
+                </option>
+              ))}
+            </select>
+          </div>
           <button
             type="button"
             onClick={handleAddBond}
             className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 text-xs font-medium rounded-xl bg-[#0F4C81] text-white hover:bg-[#0c3d68] transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            加入仓位测算
+            加入测算
           </button>
         </section>
       )}
 
       {/* 持仓明细与逐条风控拦截 */}
       <section className="rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            模拟建仓与红线检验表（1张面值 = 100元）
+            模拟建仓与红线检验表
           </h3>
-          <span className="text-xs text-slate-500">YTM &gt; 10% 单户严控 ≤ 500 张</span>
+          <span className="text-[11px] text-slate-500">YTM &gt; 10% 单户 ≤ 500 张</span>
         </div>
 
         {rows.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500">
-            暂未添加建仓标的，请从上方下拉菜单选择或在「选债雷达」中点击转债加入。
+          <div className="p-8 text-center text-xs text-slate-500">
+            暂未添加建仓标的，请从上方下拉框选择或在「选债雷达」中点击转债加入。
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -242,14 +249,14 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                 violatesFundamentalRule,
                 weightPct,
               }) => (
-                <div key={bond.id} className="p-4 sm:p-5 space-y-3">
+                <div key={bond.id} className="p-4 space-y-3 min-w-0">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <button
                           type="button"
                           onClick={() => onSelectBond(bond)}
-                          className="text-sm font-semibold text-slate-900 dark:text-white hover:text-[#0F4C81] dark:hover:text-sky-400 transition-colors"
+                          className="text-sm font-semibold text-slate-900 dark:text-white hover:text-[#0F4C81] dark:hover:text-sky-400"
                         >
                           {bond.name}
                         </button>
@@ -257,22 +264,22 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                           {bond.code}
                         </span>
                         <span className="text-xs font-mono tabular-nums text-slate-500">
-                          · 现价 {bond.price.toFixed(2)}元 · YTM {bond.ytm.toFixed(2)}%
+                          {bond.price.toFixed(2)}元 · YTM {bond.ytm.toFixed(2)}%
                         </span>
                       </div>
                       <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                         {ev.tierLabel} · 市值{' '}
                         <strong className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                          {marketValueWan.toFixed(2)}万元
+                          {marketValueWan.toFixed(2)}万
                         </strong>{' '}
-                        （占比 {weightPct.toFixed(1)}%）
+                        ({weightPct.toFixed(1)}%)
                       </div>
                     </div>
 
-                    {/* 张数与账户数调节器 */}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="flex items-center gap-1.5 text-xs text-slate-500">
-                        <span>总张数</span>
+                    {/* 张数与账户数调节器（移动端紧凑网格绝不溢出） */}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <label className="flex items-center gap-1 text-xs text-slate-500">
+                        <span className="shrink-0">张数</span>
                         <input
                           type="number"
                           min="10"
@@ -281,12 +288,12 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                           onChange={(e) =>
                             onUpdatePosition(bond.id, Number(e.target.value) || 0, item.accounts)
                           }
-                          className="w-24 min-h-[38px] px-2.5 py-1 text-xs font-mono font-semibold tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-900 dark:text-white text-right"
+                          className="w-20 min-h-[38px] px-2 py-1 text-xs font-mono font-semibold tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-900 dark:text-white text-right"
                         />
                       </label>
 
-                      <label className="flex items-center gap-1.5 text-xs text-slate-500">
-                        <span>账户数</span>
+                      <label className="flex items-center gap-1 text-xs text-slate-500">
+                        <span className="shrink-0">户数</span>
                         <input
                           type="number"
                           min="1"
@@ -295,7 +302,7 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                           onChange={(e) =>
                             onUpdatePosition(bond.id, item.lots, Number(e.target.value) || 1)
                           }
-                          className="w-16 min-h-[38px] px-2 py-1 text-xs font-mono font-semibold tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-900 dark:text-white text-right"
+                          className="w-14 min-h-[38px] px-2 py-1 text-xs font-mono font-semibold tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-900 dark:text-white text-right"
                         />
                       </label>
 
@@ -303,25 +310,23 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                         type="button"
                         onClick={() => onUpdatePosition(bond.id, 0, 1)}
                         aria-label={`移除${bond.name}`}
-                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
-                  {/* 动态风控拦截提示 */}
                   {violatesEntertainmentCap ? (
-                    <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                    <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                       <div className="flex items-start gap-2 text-rose-800 dark:text-rose-300">
                         <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                         <span>
-                          <strong>触发规则③红线：</strong>
-                          {bond.name} 到期收益率 {bond.ytm.toFixed(2)}% &gt; 10%，当前单户配置{' '}
+                          <strong>触发规则③红线：</strong>YTM {bond.ytm.toFixed(2)}% &gt; 10%，单户{' '}
                           <strong className="font-mono tabular-nums">
                             {Math.round(lotsPerAccount)} 张
-                          </strong>
-                          ，超出单户 500 张娱乐上限！严禁重仓暴露违约风险。
+                          </strong>{' '}
+                          已超过 500 张娱乐上限！
                         </span>
                       </div>
                       <button
@@ -333,21 +338,21 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                             item.accounts
                           )
                         }
-                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-rose-700 text-white font-medium hover:bg-rose-800 transition-colors whitespace-nowrap shrink-0"
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-rose-700 text-white font-medium whitespace-nowrap shrink-0"
                       >
-                        一键压降至 {ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT * item.accounts} 张
+                        压降至 {ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT * item.accounts} 张
                       </button>
                     </div>
                   ) : violatesFundamentalRule ? (
-                    <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 p-3 flex items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-300">
-                      <span className="flex items-center gap-2">
+                    <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-300">
+                      <span className="flex items-center gap-1.5">
                         <AlertTriangle className="w-4 h-4 shrink-0" />
-                        触发规则⑤排雷红线（现金流负萎缩且无重资产兜底），建议清仓移除。
+                        触发规则⑤排雷红线，建议清仓移除。
                       </span>
                       <button
                         type="button"
                         onClick={() => onUpdatePosition(bond.id, 0, 1)}
-                        className="min-h-[34px] px-3 py-1 rounded-lg bg-rose-700 text-white font-medium whitespace-nowrap"
+                        className="min-h-[34px] px-3 py-1 rounded-lg bg-rose-700 text-white font-medium"
                       >
                         移除标的
                       </button>
@@ -355,16 +360,14 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                   ) : bond.ytm > 10 ? (
                     <div className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        已合规控制为娱乐仓：单户 {Math.round(lotsPerAccount)} 张（≤ 500 张红线）
-                      </span>
+                      <span>已合规控制为娱乐仓：单户 {Math.round(lotsPerAccount)} 张（≤ 500 张）</span>
                     </div>
                   ) : (
                     <div className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
                       <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        仓位符合风控要求 · 单户 {Math.round(lotsPerAccount)} 张 · 剩余{' '}
-                        {bond.remainingYears.toFixed(2)} 年到期
+                        合规 · 单户 {Math.round(lotsPerAccount)} 张 · 剩余{' '}
+                        {bond.remainingYears.toFixed(2)} 年
                       </span>
                     </div>
                   )}

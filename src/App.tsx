@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Compass,
   Filter,
   Moon,
-  Plus,
+  RefreshCw,
   ShieldAlert,
   Smartphone,
   Sun,
@@ -19,15 +20,21 @@ import {
   ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT,
   ScreenerFilters,
 } from './engine/strategyEngine';
+import { useAndroidBack } from './hooks/useAndroidBack';
 import { useBondStore } from './hooks/useBondStore';
 
 type AppTab = 'overview' | 'screener' | 'guardrail' | 'deploy';
 
-const NAV_ITEMS: { id: AppTab; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
+const NAV_ITEMS: {
+  id: AppTab;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
   { id: 'overview', label: '市场水位与策略', shortLabel: '水位策略', icon: Compass },
   { id: 'screener', label: '选债套利雷达', shortLabel: '选债雷达', icon: Filter },
   { id: 'guardrail', label: '排雷与仓位红线', shortLabel: '仓位风控', icon: ShieldAlert },
-  { id: 'deploy', label: '集思录导入 / APK', shortLabel: '导入/APK', icon: Smartphone },
+  { id: 'deploy', label: '数据源 / APK', shortLabel: '数据/APK', icon: Smartphone },
 ];
 
 export default function App() {
@@ -40,25 +47,31 @@ export default function App() {
     setTotalCapitalWan,
     darkMode,
     setDarkMode,
+    syncMeta,
+    isSyncing,
+    syncError,
+    refreshLiveMarket,
     upsertBond,
     importBonds,
     deleteBond,
-    resetToSamples,
+    resetToLiveMarket,
     updatePosition,
   } = useBondStore();
 
   const [activeTab, setActiveTab] = useState<AppTab>('overview');
-  const [screenerPreset, setScreenerPreset] = useState<ScreenerFilters['presetMode']>('all');
+  const [tabHistory, setTabHistory] = useState<AppTab[]>([]);
+  const [screenerPreset, setScreenerPreset] =
+    useState<ScreenerFilters['presetMode']>('rule4_strict');
   const [screenerKey, setScreenerKey] = useState(0);
   const [selectedBondId, setSelectedBondId] = useState<string | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [exitToastVisible, setExitToastVisible] = useState(false);
 
   const selectedBond = useMemo(
     () => bonds.find((b) => b.id === selectedBondId) ?? null,
     [bonds, selectedBondId]
   );
 
-  // 统计当前仓位违规数，用于移动端/桌面端醒目提示（仅真实数据，非装饰点）
   const violationCount = useMemo(() => {
     const map = new Map(bonds.map((b) => [b.id, b]));
     return positions.filter((p) => {
@@ -68,16 +81,55 @@ export default function App() {
     }).length;
   }, [bonds, positions]);
 
-  const handleNavigateTab = (
-    tab: AppTab,
-    preset?: ScreenerFilters['presetMode']
-  ) => {
-    if (tab === 'screener' && preset) {
-      setScreenerPreset(preset);
-      setScreenerKey((k) => k + 1);
+  const handleNavigateTab = useCallback(
+    (tab: AppTab, preset?: ScreenerFilters['presetMode']) => {
+      if (tab === 'screener' && preset) {
+        setScreenerPreset(preset);
+        setScreenerKey((k) => k + 1);
+      }
+      if (tab !== activeTab) {
+        setTabHistory((prev) => [...prev.slice(-10), activeTab]);
+        setActiveTab(tab);
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      }
+    },
+    [activeTab]
+  );
+
+  // 统一的“返回上一级”逻辑（同时供安卓系统返回键/侧滑手势与顶部返回箭头调用）
+  const handleStepBack = useCallback((): boolean => {
+    if (addModalOpen) {
+      setAddModalOpen(false);
+      return true;
     }
-    setActiveTab(tab);
-  };
+    if (selectedBondId !== null) {
+      setSelectedBondId(null);
+      return true;
+    }
+    if (tabHistory.length > 0) {
+      const prevTab = tabHistory[tabHistory.length - 1];
+      setTabHistory((prev) => prev.slice(0, -1));
+      setActiveTab(prevTab);
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      return true;
+    }
+    if (activeTab !== 'overview') {
+      setActiveTab('overview');
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      return true;
+    }
+    return false;
+  }, [addModalOpen, selectedBondId, tabHistory, activeTab]);
+
+  const showExitToast = useCallback(() => {
+    setExitToastVisible(true);
+    setTimeout(() => setExitToastVisible(false), 2000);
+  }, []);
+
+  useAndroidBack({
+    onBack: handleStepBack,
+    onShowExitToast: showExitToast,
+  });
 
   const handleAddToPortfolio = (bond: ConvertibleBond, suggestedLots: number) => {
     if (suggestedLots <= 0) return;
@@ -85,14 +137,15 @@ export default function App() {
     if (!existing) {
       updatePosition(bond.id, suggestedLots, 1);
     }
-    setActiveTab('guardrail');
+    handleNavigateTab('guardrail');
   };
 
   const activeTitle = NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? '债盾 · 转债套利';
+  const showMobileBackArrow = activeTab !== 'overview';
 
   return (
-    <div className="min-h-screen bg-[#F6F8FA] dark:bg-[#0B111A] text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
-      {/* 桌面端固定左侧导航栏（仅 lg 及以上显示，充分利用 1440px 宽屏） */}
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#F6F8FA] dark:bg-[#0B111A] text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
+      {/* 桌面端固定左侧导航栏 */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#101722] border-r border-slate-200/80 dark:border-slate-800 z-30">
         <div className="h-16 px-6 flex items-center border-b border-slate-100 dark:border-slate-800/80">
           <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
@@ -138,7 +191,7 @@ export default function App() {
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span>本地监控池</span>
+              <span>实时在市标的</span>
               <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
                 {bonds.length} 只
               </span>
@@ -157,46 +210,61 @@ export default function App() {
       </aside>
 
       {/* 主体内容区域 */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
-        {/* 顶部栏：移动端 52px 紧凑原生安卓顶栏；桌面端 64px 简洁三区顶栏 */}
-        <header className="sticky top-0 z-30 h-[52px] lg:h-16 pt-safe bg-white/90 dark:bg-[#101722]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="lg:hidden text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-              债盾 · 转债套利
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen min-w-0">
+        {/* 顶部栏（严格防溢出，子页面左上角提供原生返回上一级箭头） */}
+        <header className="sticky top-0 z-30 h-[52px] lg:h-16 bg-white/95 dark:bg-[#101722]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            {showMobileBackArrow && (
+              <button
+                type="button"
+                onClick={handleStepBack}
+                aria-label="返回上一级"
+                className="lg:hidden min-h-[42px] min-w-[42px] -ml-1.5 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 active:bg-slate-100 dark:active:bg-slate-800 shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            )}
+            <span className="lg:hidden text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
+              {showMobileBackArrow ? activeTitle : '债盾 · 转债套利'}
             </span>
             <h2 className="hidden lg:block text-base font-semibold text-slate-900 dark:text-white truncate">
               {activeTitle}
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
               aria-label={darkMode ? '切换浅色模式' : '切换夜间模式'}
-              className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
             <button
               type="button"
-              onClick={() => setAddModalOpen(true)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-xl bg-[#0F4C81] text-white hover:bg-[#0c3d68] transition-colors whitespace-nowrap shrink-0"
+              onClick={() => refreshLiveMarket(true)}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-xl bg-[#0F4C81] text-white hover:bg-[#0c3d68] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
-              <Plus className="w-3.5 h-3.5" />
-              录入转债
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? '同步中' : '刷新行情'}
             </button>
           </div>
         </header>
 
-        {/* 滚动主内容（移动端底部预留 BottomTabBar 空间） */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-24 lg:pb-10">
+        {/* 主内容视口 */}
+        <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 lg:pb-10 min-w-0">
           {activeTab === 'overview' && (
             <MarketOverview
               market={market}
               onUpdateMarket={setMarket}
               bonds={bonds}
+              syncMeta={syncMeta}
+              isSyncing={isSyncing}
+              syncError={syncError}
+              onRefreshLive={() => refreshLiveMarket(true)}
               onNavigateTab={handleNavigateTab}
               onSelectBond={(bond) => setSelectedBondId(bond.id)}
             />
@@ -227,15 +295,17 @@ export default function App() {
           {activeTab === 'deploy' && (
             <ImportAndBuildView
               bonds={bonds}
+              syncMeta={syncMeta}
+              isSyncing={isSyncing}
               onImportBonds={importBonds}
-              onResetSamples={resetToSamples}
+              onForceRefreshLive={resetToLiveMarket}
               onGoToScreener={() => handleNavigateTab('screener', 'all')}
             />
           )}
         </main>
       </div>
 
-      {/* 移动端底部原生 4-Tab 导航栏（高度 58px，配合 52px 顶栏确保总固定高度 ≤ 15% 视口） */}
+      {/* 移动端底部原生 4-Tab 导航栏 */}
       <nav
         aria-label="主导航"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#101722]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
@@ -260,7 +330,7 @@ export default function App() {
                   {item.shortLabel}
                 </span>
                 {item.id === 'guardrail' && violationCount > 0 && (
-                  <span className="absolute top-1.5 right-4 text-[10px] font-mono font-bold text-rose-600 dark:text-rose-400">
+                  <span className="absolute top-1 right-3 text-[10px] font-mono font-bold text-rose-600 dark:text-rose-400">
                     {violationCount}
                   </span>
                 )}
@@ -270,7 +340,14 @@ export default function App() {
         </div>
       </nav>
 
-      {/* 转债深度拆解与规则⑤排雷交互抽屉 */}
+      {/* 安卓首页双击返回退出 Toast 提示 */}
+      {exitToastVisible && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-slate-900/90 text-white text-xs font-medium shadow-lg whitespace-nowrap pointer-events-none">
+          再按一次返回键退出应用
+        </div>
+      )}
+
+      {/* 转债深度拆解抽屉 */}
       <BondDetailSheet
         bond={selectedBond}
         onClose={() => setSelectedBondId(null)}
