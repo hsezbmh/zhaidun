@@ -8,16 +8,19 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  computeAfterTaxYields,
   ConvertibleBond,
   ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT,
   evaluateBondStrategy,
   PositionPlanItem,
+  TaxFeeConfig,
 } from '../engine/strategyEngine';
 
 interface PositionGuardrailProps {
   bonds: ConvertibleBond[];
   positions: PositionPlanItem[];
   totalCapitalWan: number;
+  taxConfig: TaxFeeConfig;
   onChangeTotalCapitalWan: (wan: number) => void;
   onUpdatePosition: (bondId: string, lots: number, accounts: number) => void;
   onSelectBond: (bond: ConvertibleBond) => void;
@@ -27,6 +30,7 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
   bonds,
   positions,
   totalCapitalWan,
+  taxConfig,
   onChangeTotalCapitalWan,
   onUpdatePosition,
   onSelectBond,
@@ -44,41 +48,59 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
       .map((item) => {
         const bond = bondMap.get(item.bondId);
         if (!bond) return null;
-        const ev = evaluateBondStrategy(bond);
+        const ev = evaluateBondStrategy(bond, taxConfig);
+        const tm = ev.taxMetrics;
         const marketValueWan = (item.lots * bond.price) / 10000;
         const lotsPerAccount = item.lots / Math.max(1, item.accounts);
+        const isHighRisk =
+          ev.tier === 'entertainment_cap' || tm.afterTaxYtm > 10 || tm.preTaxYtm > 12;
         const violatesEntertainmentCap =
-          bond.ytm > 10 && lotsPerAccount > ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT;
+          isHighRisk && lotsPerAccount > ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT;
         const violatesFundamentalRule = ev.tier === 'fundamental_exclude';
         const weightPct = totalCapitalWan > 0 ? (marketValueWan / totalCapitalWan) * 100 : 0;
+        const totalTaxYuan = item.lots * tm.totalMaturityTax;
+        const buyFeeYuan = item.lots * tm.buyFeePerBond;
+        const netMaturityProfitWan = (item.lots * tm.netMaturityProfitPerBond) / 10000;
         return {
           item,
           bond,
           ev,
+          tm,
+          isHighRisk,
           marketValueWan,
           lotsPerAccount,
           violatesEntertainmentCap,
           violatesFundamentalRule,
           weightPct,
+          totalTaxYuan,
+          buyFeeYuan,
+          netMaturityProfitWan,
         };
       })
       .filter((r): r is NonNullable<typeof r> => r !== null);
-  }, [positions, bondMap, totalCapitalWan]);
+  }, [positions, bondMap, totalCapitalWan, taxConfig]);
 
   const summary = useMemo(() => {
     const totalAllocatedWan = rows.reduce((acc, r) => acc + r.marketValueWan, 0);
-    const weightedYtm =
+    const weightedAfterTaxYtm =
       totalAllocatedWan > 0
-        ? rows.reduce((acc, r) => acc + r.marketValueWan * r.bond.ytm, 0) / totalAllocatedWan
+        ? rows.reduce((acc, r) => acc + r.marketValueWan * r.tm.afterTaxYtm, 0) / totalAllocatedWan
+        : 0;
+    const weightedPreTaxYtm =
+      totalAllocatedWan > 0
+        ? rows.reduce((acc, r) => acc + r.marketValueWan * r.tm.preTaxYtm, 0) / totalAllocatedWan
         : 0;
     const weightedYears =
       totalAllocatedWan > 0
         ? rows.reduce((acc, r) => acc + r.marketValueWan * r.bond.remainingYears, 0) /
           totalAllocatedWan
         : 0;
-    const annualExpectedYieldWan = (totalAllocatedWan * weightedYtm) / 100;
+    const annualAfterTaxYieldWan = (totalAllocatedWan * weightedAfterTaxYtm) / 100;
+    const totalMaturityTaxWan = rows.reduce((acc, r) => acc + r.totalTaxYuan, 0) / 10000;
+    const totalBuyFeeYuan = rows.reduce((acc, r) => acc + r.buyFeeYuan, 0);
+    const totalNetMaturityProfitWan = rows.reduce((acc, r) => acc + r.netMaturityProfitWan, 0);
     const highRiskValueWan = rows
-      .filter((r) => r.bond.ytm > 10)
+      .filter((r) => r.isHighRisk)
       .reduce((acc, r) => acc + r.marketValueWan, 0);
     const violationCount = rows.filter(
       (r) => r.violatesEntertainmentCap || r.violatesFundamentalRule
@@ -87,31 +109,42 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
     return {
       totalAllocatedWan,
       positionRatioPct: totalCapitalWan > 0 ? (totalAllocatedWan / totalCapitalWan) * 100 : 0,
-      weightedYtm,
+      weightedAfterTaxYtm,
+      weightedPreTaxYtm,
       weightedYears,
-      annualExpectedYieldWan,
+      annualAfterTaxYieldWan,
+      totalMaturityTaxWan,
+      totalBuyFeeYuan,
+      totalNetMaturityProfitWan,
       highRiskRatioPct: totalCapitalWan > 0 ? (highRiskValueWan / totalCapitalWan) * 100 : 0,
       violationCount,
     };
   }, [rows, totalCapitalWan]);
 
-  // 优先展示正收益率标的前 80 只供下拉选择，避免超长下拉卡顿
+  // 优先展示税后正收益率标的前 80 只供下拉选择，避免超长下拉卡顿
   const availableToAdd = useMemo(() => {
     return bonds
       .filter((b) => !positions.some((p) => p.bondId === b.id))
-      .sort((a, b) => b.ytm - a.ytm)
+      .map((b) => ({ bond: b, afterTaxYtm: computeAfterTaxYields(b, taxConfig).afterTaxYtm }))
+      .sort((a, b) => b.afterTaxYtm - a.afterTaxYtm)
       .slice(0, 80);
-  }, [bonds, positions]);
+  }, [bonds, positions, taxConfig]);
 
   const handleAddBond = () => {
-    const targetId = selectedAddBondId || availableToAdd[0]?.id;
+    const targetId = selectedAddBondId || availableToAdd[0]?.bond.id;
     if (!targetId) return;
     const bond = bondMap.get(targetId);
     if (!bond) return;
-    const initialLots = bond.ytm > 10 ? ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT : 500;
+    const ev = evaluateBondStrategy(bond, taxConfig);
+    const initialLots =
+      ev.tier === 'entertainment_cap' || ev.taxMetrics.afterTaxYtm > 10
+        ? ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT
+        : 500;
     onUpdatePosition(targetId, initialLots, 1);
     setSelectedAddBondId('');
   };
+
+  const taxPctLabel = `${Math.round(taxConfig.taxRate * 100)}%`;
 
   return (
     <div className="space-y-5 min-w-0">
@@ -120,10 +153,10 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              仓位红线与娱乐仓风控测算
+              仓位红线与税后净收益测算
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              自动校验规则③（YTM&gt;10% 单户强制 ≤ 500 张）与规则⑤排雷红线
+              按税率 {taxPctLabel} · 买入佣金万{taxConfig.commissionBp} 精算到期扣税，同时校验规则③（高危单户≤500张）
             </p>
           </div>
 
@@ -151,34 +184,41 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
             <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white truncate">
               {summary.totalAllocatedWan.toFixed(2)}万
             </div>
-            <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500">
-              占比 {summary.positionRatioPct.toFixed(1)}%
+            <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 truncate">
+              占比 {summary.positionRatioPct.toFixed(1)}% · 佣金 {summary.totalBuyFeeYuan.toFixed(1)}元
             </div>
           </div>
 
           <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 min-w-0">
-            <div className="text-[11px] text-slate-500">组合加权 YTM</div>
+            <div className="text-[11px] text-slate-500">加权税后 YTM</div>
             <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 truncate">
-              {summary.weightedYtm >= 0 ? '+' : ''}
-              {summary.weightedYtm.toFixed(2)}%
+              {summary.weightedAfterTaxYtm >= 0 ? '+' : ''}
+              {summary.weightedAfterTaxYtm.toFixed(2)}%
             </div>
             <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 truncate">
-              年化 ≈ {summary.annualExpectedYieldWan.toFixed(2)}万
+              税前 {summary.weightedPreTaxYtm.toFixed(2)}% · 年化≈{summary.annualAfterTaxYieldWan.toFixed(2)}万
             </div>
           </div>
 
           <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 min-w-0">
-            <div className="text-[11px] text-slate-500">加权剩余久期</div>
-            <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-              {summary.weightedYears.toFixed(2)}年
+            <div className="text-[11px] text-slate-500">到期税后净赚</div>
+            <div
+              className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
+                summary.totalNetMaturityProfitWan >= 0
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              {summary.totalNetMaturityProfitWan >= 0 ? '+' : ''}
+              {summary.totalNetMaturityProfitWan.toFixed(2)}万
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500 truncate">
-              {summary.weightedYears <= 1.05 ? '临期保护强' : '建议≤1年临期'}
+            <div className="mt-0.5 text-[11px] font-mono tabular-nums text-rose-600 dark:text-rose-400 truncate">
+              预计扣税 {summary.totalMaturityTaxWan.toFixed(2)}万
             </div>
           </div>
 
           <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 min-w-0">
-            <div className="text-[11px] text-slate-500">红线风控状态</div>
+            <div className="text-[11px] text-slate-500">红线风控 / 久期</div>
             <div
               className={`mt-1 text-lg sm:text-xl font-bold truncate ${
                 summary.violationCount > 0
@@ -189,7 +229,7 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
               {summary.violationCount > 0 ? `${summary.violationCount}项超限` : '全部合规'}
             </div>
             <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 truncate">
-              高危仓 {summary.highRiskRatioPct.toFixed(1)}%
+              久期 {summary.weightedYears.toFixed(2)}年 · 高危 {summary.highRiskRatioPct.toFixed(1)}%
             </div>
           </div>
         </div>
@@ -200,14 +240,14 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
         <section className="rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 overflow-hidden">
           <div className="flex-1 min-w-0">
             <select
-              value={selectedAddBondId || availableToAdd[0]?.id || ''}
+              value={selectedAddBondId || availableToAdd[0]?.bond.id || ''}
               onChange={(e) => setSelectedAddBondId(e.target.value)}
               aria-label="选择要加入组合测算的转债"
               className="w-full max-w-full min-h-[42px] px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-800 dark:text-slate-100 truncate"
             >
-              {availableToAdd.map((b) => (
+              {availableToAdd.map(({ bond: b, afterTaxYtm }) => (
                 <option key={b.id} value={b.id}>
-                  {b.name}({b.code}) {b.price.toFixed(2)}元 · YTM {b.ytm.toFixed(1)}%
+                  {b.name}({b.code}) {b.price.toFixed(2)}元 · 税后 {afterTaxYtm.toFixed(2)}%
                 </option>
               ))}
             </select>
@@ -227,9 +267,9 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
       <section className="rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 overflow-hidden">
         <div className="px-4 sm:px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            模拟建仓与红线检验表
+            模拟建仓与税后收益检验表
           </h3>
-          <span className="text-[11px] text-slate-500">YTM &gt; 10% 单户 ≤ 500 张</span>
+          <span className="text-[11px] text-slate-500">税后YTM &gt; 10% 单户 ≤ 500 张</span>
         </div>
 
         {rows.length === 0 ? (
@@ -243,11 +283,15 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                 item,
                 bond,
                 ev,
+                tm,
+                isHighRisk,
                 marketValueWan,
                 lotsPerAccount,
                 violatesEntertainmentCap,
                 violatesFundamentalRule,
                 weightPct,
+                totalTaxYuan,
+                netMaturityProfitWan,
               }) => (
                 <div key={bond.id} className="p-4 space-y-3 min-w-0">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -263,16 +307,45 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                         <span className="text-xs font-mono tabular-nums text-slate-400">
                           {bond.code}
                         </span>
-                        <span className="text-xs font-mono tabular-nums text-slate-500">
-                          {bond.price.toFixed(2)}元 · YTM {bond.ytm.toFixed(2)}%
+                        <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {bond.price.toFixed(2)}元 · 税后{' '}
+                          <strong
+                            className={
+                              tm.afterTaxYtm >= 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }
+                          >
+                            {tm.afterTaxYtm >= 0 ? '+' : ''}
+                            {tm.afterTaxYtm.toFixed(2)}%
+                          </strong>
                         </span>
                       </div>
-                      <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        {ev.tierLabel} · 市值{' '}
-                        <strong className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                          {marketValueWan.toFixed(2)}万
-                        </strong>{' '}
-                        ({weightPct.toFixed(1)}%)
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        <span>{ev.tierLabel}</span>
+                        <span>·</span>
+                        <span>
+                          市值{' '}
+                          <strong className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                            {marketValueWan.toFixed(2)}万
+                          </strong>{' '}
+                          ({weightPct.toFixed(1)}%)
+                        </span>
+                        <span>·</span>
+                        <span className="font-mono tabular-nums">
+                          扣税 {tm.totalMaturityTax.toFixed(2)}元/张 (共 {(totalTaxYuan / 10000).toFixed(2)}万)
+                        </span>
+                        <span>·</span>
+                        <span
+                          className={`font-mono tabular-nums font-medium ${
+                            netMaturityProfitWan >= 0
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          到期税后净赚 {netMaturityProfitWan >= 0 ? '+' : ''}
+                          {netMaturityProfitWan.toFixed(2)}万
+                        </span>
                       </div>
                     </div>
 
@@ -322,7 +395,7 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                       <div className="flex items-start gap-2 text-rose-800 dark:text-rose-300">
                         <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                         <span>
-                          <strong>触发规则③红线：</strong>YTM {bond.ytm.toFixed(2)}% &gt; 10%，单户{' '}
+                          <strong>触发规则③红线：</strong>税后YTM {tm.afterTaxYtm.toFixed(2)}%（税前 {tm.preTaxYtm.toFixed(2)}%），单户{' '}
                           <strong className="font-mono tabular-nums">
                             {Math.round(lotsPerAccount)} 张
                           </strong>{' '}
@@ -357,7 +430,7 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                         移除标的
                       </button>
                     </div>
-                  ) : bond.ytm > 10 ? (
+                  ) : isHighRisk ? (
                     <div className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                       <span>已合规控制为娱乐仓：单户 {Math.round(lotsPerAccount)} 张（≤ 500 张）</span>
@@ -367,7 +440,7 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
                       <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         合规 · 单户 {Math.round(lotsPerAccount)} 张 · 剩余{' '}
-                        {bond.remainingYears.toFixed(2)} 年
+                        {bond.remainingYears.toFixed(2)} 年 · 到期税后回款 {tm.netMaturityCashTotal.toFixed(2)}元/张
                       </span>
                     </div>
                   )}

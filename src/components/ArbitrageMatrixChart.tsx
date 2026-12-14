@@ -1,18 +1,24 @@
 import React, { useMemo } from 'react';
-import { ConvertibleBond, evaluateBondStrategy } from '../engine/strategyEngine';
+import {
+  ConvertibleBond,
+  DEFAULT_TAX_FEE_CONFIG,
+  evaluateBondStrategy,
+  TaxFeeConfig,
+} from '../engine/strategyEngine';
 
 interface ArbitrageMatrixChartProps {
   bonds: ConvertibleBond[];
+  taxConfig?: TaxFeeConfig;
   selectedBondId?: string;
   onSelectBond: (bond: ConvertibleBond) => void;
 }
 
 /**
- * 策略四象限与信用红线散点矩阵（自适应 320px~1440px 屏幕，零水平溢出）
- * 自动聚焦重点观察带（现价 65~130 元，YTM -5%~25%），仅标注核心套利与警戒红线代表标的避免 300+ 点位文字重叠
+ * 策略四象限与信用红线散点矩阵（横轴采用扣税费后的实际到期年化收益率）
  */
 export const ArbitrageMatrixChart: React.FC<ArbitrageMatrixChartProps> = ({
   bonds,
+  taxConfig = DEFAULT_TAX_FEE_CONFIG,
   selectedBondId,
   onSelectBond,
 }) => {
@@ -39,16 +45,15 @@ export const ArbitrageMatrixChart: React.FC<ArbitrageMatrixChartProps> = ({
 
   const { plotted, labeledIds } = useMemo(() => {
     const candidates = bonds
-      .filter((b) => b.price >= 60 && b.price <= 132 && b.ytm >= -6)
-      .map((bond) => ({ bond, ev: evaluateBondStrategy(bond) }));
+      .map((bond) => ({ bond, ev: evaluateBondStrategy(bond, taxConfig) }))
+      .filter(({ bond, ev }) => bond.price >= 60 && bond.price <= 132 && ev.taxMetrics.afterTaxYtm >= -6);
 
-    // 优先为选中标的、核心套利标的、高危警戒标的显示文字标签（最多 8 个避免拥挤）
     const ids = new Set<string>();
     if (selectedBondId) ids.add(selectedBondId);
 
     const priority = candidates
       .filter((x) => x.ev.tier === 'core_arbitrage' || x.ev.tier === 'entertainment_cap')
-      .sort((a, b) => Math.abs(b.bond.ytm) - Math.abs(a.bond.ytm));
+      .sort((a, b) => Math.abs(b.ev.taxMetrics.afterTaxYtm) - Math.abs(a.ev.taxMetrics.afterTaxYtm));
 
     for (const item of priority) {
       if (ids.size >= 8) break;
@@ -56,7 +61,7 @@ export const ArbitrageMatrixChart: React.FC<ArbitrageMatrixChartProps> = ({
     }
 
     return { plotted: candidates, labeledIds: ids };
-  }, [bonds, selectedBondId]);
+  }, [bonds, taxConfig, selectedBondId]);
 
   const ytmTicks = [-5, 0, 5, 10, 15, 20];
   const priceTicks = [75, 90, 100, 110, 125];
@@ -66,16 +71,16 @@ export const ArbitrageMatrixChart: React.FC<ArbitrageMatrixChartProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            现价 × 到期收益率（YTM）套利坐标图
+            现价 × 税后实际到期收益率（YTM）坐标图
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            展示现价 ≤ 132 元的重点带（{plotted.length} 只在市标的），点击点位查看详情
+            按 {Math.round(taxConfig.taxRate * 100)}% 个人税与万{taxConfig.commissionBp}佣金折算（{plotted.length} 只重点标的）
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
           <span className="inline-flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/30 border border-emerald-600/60 shrink-0" />
-            规则④核心(0~5%)
+            规则④核心(税后0~5%)
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-sm bg-amber-500/20 border border-amber-600/50 shrink-0" />
@@ -192,7 +197,7 @@ export const ArbitrageMatrixChart: React.FC<ArbitrageMatrixChartProps> = ({
             textAnchor="middle"
             className="fill-slate-500 dark:fill-slate-400 text-[10px]"
           >
-            到期税前收益率 YTM (%)
+            到期税后实际收益率 YTM (%)
           </text>
           <text
             x={11}
@@ -206,7 +211,7 @@ export const ArbitrageMatrixChart: React.FC<ArbitrageMatrixChartProps> = ({
 
           {/* 点位绘制 */}
           {plotted.map(({ bond, ev }) => {
-            const cx = xScale(bond.ytm);
+            const cx = xScale(ev.taxMetrics.afterTaxYtm);
             const cy = yScale(bond.price);
             const isSelected = bond.id === selectedBondId;
             const showLabel = labeledIds.has(bond.id);

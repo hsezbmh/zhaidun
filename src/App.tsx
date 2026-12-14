@@ -18,6 +18,7 @@ import { PositionGuardrail } from './components/PositionGuardrail';
 import {
   ConvertibleBond,
   ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT,
+  evaluateBondStrategy,
   ScreenerFilters,
 } from './engine/strategyEngine';
 import { useAndroidBack } from './hooks/useAndroidBack';
@@ -45,6 +46,8 @@ export default function App() {
     positions,
     totalCapitalWan,
     setTotalCapitalWan,
+    taxConfig,
+    setTaxConfig,
     darkMode,
     setDarkMode,
     syncMeta,
@@ -77,9 +80,17 @@ export default function App() {
     return positions.filter((p) => {
       const b = map.get(p.bondId);
       if (!b) return false;
-      return b.ytm > 10 && p.lots / Math.max(1, p.accounts) > ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT;
+      const ev = evaluateBondStrategy(b, taxConfig);
+      const isHighRisk =
+        ev.tier === 'entertainment_cap' ||
+        ev.taxMetrics.afterTaxYtm > 10 ||
+        ev.taxMetrics.preTaxYtm > 12;
+      return (
+        ev.tier === 'fundamental_exclude' ||
+        (isHighRisk && p.lots / Math.max(1, p.accounts) > ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT)
+      );
     }).length;
-  }, [bonds, positions]);
+  }, [bonds, positions, taxConfig]);
 
   const handleNavigateTab = useCallback(
     (tab: AppTab, preset?: ScreenerFilters['presetMode']) => {
@@ -261,6 +272,7 @@ export default function App() {
               market={market}
               onUpdateMarket={setMarket}
               bonds={bonds}
+              taxConfig={taxConfig}
               syncMeta={syncMeta}
               isSyncing={isSyncing}
               syncError={syncError}
@@ -274,6 +286,8 @@ export default function App() {
             <BondScreener
               key={screenerKey}
               bonds={bonds}
+              taxConfig={taxConfig}
+              onUpdateTaxConfig={setTaxConfig}
               initialPreset={screenerPreset}
               selectedBondId={selectedBondId ?? undefined}
               onSelectBond={(bond) => setSelectedBondId(bond.id)}
@@ -286,6 +300,7 @@ export default function App() {
               bonds={bonds}
               positions={positions}
               totalCapitalWan={totalCapitalWan}
+              taxConfig={taxConfig}
               onChangeTotalCapitalWan={setTotalCapitalWan}
               onUpdatePosition={updatePosition}
               onSelectBond={(bond) => setSelectedBondId(bond.id)}
@@ -350,6 +365,8 @@ export default function App() {
       {/* 转债深度拆解抽屉 */}
       <BondDetailSheet
         bond={selectedBond}
+        taxConfig={taxConfig}
+        onUpdateTaxConfig={setTaxConfig}
         onClose={() => setSelectedBondId(null)}
         onUpdateBond={(updated) => upsertBond(updated)}
         onDeleteBond={(id) => deleteBond(id)}

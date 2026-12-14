@@ -12,11 +12,14 @@ import {
   ConvertibleBond,
   evaluateBondStrategy,
   ScreenerFilters,
+  TaxFeeConfig,
 } from '../engine/strategyEngine';
 import { ArbitrageMatrixChart } from './ArbitrageMatrixChart';
 
 interface BondScreenerProps {
   bonds: ConvertibleBond[];
+  taxConfig: TaxFeeConfig;
+  onUpdateTaxConfig: (next: TaxFeeConfig) => void;
   initialPreset?: ScreenerFilters['presetMode'];
   selectedBondId?: string;
   onSelectBond: (bond: ConvertibleBond) => void;
@@ -27,6 +30,8 @@ const PAGE_SIZE = 30;
 
 export const BondScreener: React.FC<BondScreenerProps> = ({
   bonds,
+  taxConfig,
+  onUpdateTaxConfig,
   initialPreset = 'rule4_strict',
   selectedBondId,
   onSelectBond,
@@ -49,7 +54,8 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
           ? 10
           : 200,
     minPrice: initialPreset === 'rule4_strict' ? 100 : 50,
-    maxPrice: initialPreset === 'rule4_strict' ? 110 : initialPreset === 'rule3_sweetspot' ? 115 : 999,
+    maxPrice:
+      initialPreset === 'rule4_strict' ? 110 : initialPreset === 'rule3_sweetspot' ? 115 : 999,
     maxRemainingYears: initialPreset === 'rule4_strict' ? 1.0 : 7.0,
     excludeBadCashFlow: initialPreset === 'rule4_strict',
     onlyWhiteKnightOrHighVol: false,
@@ -116,8 +122,8 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
   const filteredList = useMemo(() => {
     const q = filters.searchQuery.trim().toLowerCase();
     return bonds
-      .map((bond) => ({ bond, eval: evaluateBondStrategy(bond) }))
-      .filter(({ bond }) => {
+      .map((bond) => ({ bond, eval: evaluateBondStrategy(bond, taxConfig) }))
+      .filter(({ bond, eval: ev }) => {
         if (q) {
           const hit =
             bond.name.toLowerCase().includes(q) ||
@@ -126,7 +132,8 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
             bond.industry.toLowerCase().includes(q);
           if (!hit) return false;
         }
-        if (bond.ytm < filters.minYtm || bond.ytm > filters.maxYtm) return false;
+        const netYtm = ev.taxMetrics.afterTaxYtm;
+        if (netYtm < filters.minYtm || netYtm > filters.maxYtm) return false;
         if (bond.price < filters.minPrice || bond.price > filters.maxPrice) return false;
         if (bond.remainingYears > filters.maxRemainingYears) return false;
         if (filters.excludeBadCashFlow && bond.cashFlowTrend === 'negative_shrinking') return false;
@@ -135,9 +142,11 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
       .sort((a, b) => {
         switch (filters.sortBy) {
           case 'ytm_desc':
-            return b.bond.ytm - a.bond.ytm;
+            return b.eval.taxMetrics.afterTaxYtm - a.eval.taxMetrics.afterTaxYtm;
           case 'ytm_asc':
-            return a.bond.ytm - b.bond.ytm;
+            return a.eval.taxMetrics.afterTaxYtm - b.eval.taxMetrics.afterTaxYtm;
+          case 'put_ytm_desc':
+            return b.eval.taxMetrics.afterTaxPutYtm - a.eval.taxMetrics.afterTaxPutYtm;
           case 'price_asc':
             return a.bond.price - b.bond.price;
           case 'maturity_asc':
@@ -148,7 +157,7 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
             return 0;
         }
       });
-  }, [bonds, filters]);
+  }, [bonds, filters, taxConfig]);
 
   const displayedList = filteredList.slice(0, visibleCount);
 
@@ -171,18 +180,66 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
     <div className="space-y-4 min-w-0">
       <ArbitrageMatrixChart
         bonds={bonds}
+        taxConfig={taxConfig}
         selectedBondId={selectedBondId}
         onSelectBond={onSelectBond}
       />
 
-      {/* 漏斗筛选面板（严格自适应 360px 屏幕，零水平溢出） */}
+      {/* 漏斗筛选面板 */}
       <section className="rounded-2xl bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-4 space-y-3 overflow-hidden">
-        {/* 4 预设按钮：移动端 2×2 网格完全装入屏幕，桌面端单行 */}
+        {/* 税费口径快速切换条 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500 dark:text-slate-400">收益口径：</span>
+            <button
+              type="button"
+              onClick={() => onUpdateTaxConfig({ ...taxConfig, taxRate: 0.2 })}
+              className={`min-h-[32px] px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                taxConfig.taxRate > 0
+                  ? 'bg-[#0F4C81] text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              个人20%税后
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateTaxConfig({ ...taxConfig, taxRate: 0 })}
+              className={`min-h-[32px] px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                taxConfig.taxRate === 0
+                  ? 'bg-[#0F4C81] text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              免税(0%)
+            </button>
+          </div>
+
+          <label className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+            <span>佣金(万分)</span>
+            <input
+              type="number"
+              min="0"
+              max="30"
+              step="0.5"
+              value={taxConfig.commissionBp}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v >= 0 && v <= 50) {
+                  onUpdateTaxConfig({ ...taxConfig, commissionBp: v });
+                }
+              }}
+              className="w-16 min-h-[32px] px-2 py-0.5 text-xs font-mono tabular-nums text-right rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-900 dark:text-white"
+            />
+          </label>
+        </div>
+
+        {/* 4 预设按钮 */}
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl">
           {[
-            { id: 'rule4_strict', label: '规则④核心(0~5%)' },
-            { id: 'rule3_sweetspot', label: '性价比(2~10%)' },
-            { id: 'entertainment_only', label: '警戒区(>10%)' },
+            { id: 'rule4_strict', label: '规则④核心(税后0~5%)' },
+            { id: 'rule3_sweetspot', label: '性价比(税后2~10%)' },
+            { id: 'entertainment_only', label: '警戒区(税后>10%)' },
             { id: 'all', label: `全部在市(${bonds.length})` },
           ].map((tab) => {
             const active = filters.presetMode === tab.id;
@@ -218,7 +275,7 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
           />
         </div>
 
-        {/* 排序 + 过滤 + 参数微调 + 手动录入（移动端 2 列网格绝不溢出） */}
+        {/* 排序 + 过滤 + 参数微调 + 手动录入 */}
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <div className="relative col-span-2 sm:flex-1 sm:min-w-[180px]">
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -230,8 +287,9 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
               aria-label="排序方式"
               className="w-full min-h-[40px] pl-8 pr-6 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0D141F] text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#0F4C81]"
             >
-              <option value="ytm_desc">到期收益率：高 → 低</option>
-              <option value="ytm_asc">到期收益率：低 → 高</option>
+              <option value="ytm_desc">到期税后年化：高 → 低</option>
+              <option value="put_ytm_desc">回售税后年化：高 → 低</option>
+              <option value="ytm_asc">到期税后年化：低 → 高</option>
               <option value="price_asc">转债现价：低 → 高</option>
               <option value="maturity_asc">剩余年限：短 → 长</option>
               <option value="white_knight_desc">白衣骑士分：高 → 低</option>
@@ -280,7 +338,7 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
         {showAdvanced && (
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-5 gap-2.5">
             <label className="block min-w-0">
-              <span className="text-[11px] text-slate-500">最低 YTM (%)</span>
+              <span className="text-[11px] text-slate-500">最低税后YTM(%)</span>
               <input
                 type="number"
                 step="0.5"
@@ -290,7 +348,7 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
               />
             </label>
             <label className="block min-w-0">
-              <span className="text-[11px] text-slate-500">最高 YTM (%)</span>
+              <span className="text-[11px] text-slate-500">最高税后YTM(%)</span>
               <input
                 type="number"
                 step="0.5"
@@ -346,13 +404,15 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
             </strong>{' '}
             / {bonds.length} 只在市转债
           </span>
-          <span className="truncate">点击查看期权与排雷</span>
+          <span className="truncate">
+            已扣 {Math.round(taxConfig.taxRate * 100)}% 税 + 万{taxConfig.commissionBp}佣金
+          </span>
         </div>
 
         {filteredList.length === 0 ? (
           <div className="p-8 text-center space-y-3">
             <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              当前漏斗条件下暂无匹配转债
+              当前税后漏斗条件下暂无匹配转债
             </p>
             <button
               type="button"
@@ -364,143 +424,177 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
           </div>
         ) : (
           <>
-            {/* 桌面端高密度固收表格 */}
+            {/* 桌面端高密度表格 */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-100 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-[#0E1520]">
                     <th className="py-3 pl-5 pr-3">转债 / 正股</th>
                     <th className="py-3 px-3 text-right">现价(元)</th>
-                    <th className="py-3 px-3 text-right">到期收益率</th>
+                    <th className="py-3 px-3 text-right">到期税后YTM / 税前</th>
+                    <th className="py-3 px-3 text-right">回售税后收益</th>
                     <th className="py-3 px-3 text-right">剩余年限</th>
-                    <th className="py-3 px-3 text-right">溢价率 / 下修空间</th>
-                    <th className="py-3 px-3 text-right">白衣骑士分</th>
+                    <th className="py-3 px-3 text-right">溢价率 / 下修</th>
                     <th className="py-3 pl-3 pr-5">策略定级</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                  {displayedList.map(({ bond, eval: ev }) => (
-                    <tr
-                      key={bond.id}
-                      onClick={() => onSelectBond(bond)}
-                      className={`cursor-pointer transition-colors ${
-                        bond.id === selectedBondId
-                          ? 'bg-sky-50/70 dark:bg-sky-950/30'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                      }`}
-                    >
-                      <td className="py-3.5 pl-5 pr-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-900 dark:text-white">
-                            {bond.name}
-                          </span>
-                          <span className="text-xs font-mono tabular-nums text-slate-400">
-                            {bond.code}
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          {bond.stockName} · {bond.industry} · {bond.rating}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
-                        {bond.price.toFixed(2)}
-                      </td>
-                      <td
-                        className={`py-3.5 px-3 text-right font-mono tabular-nums font-semibold ${
-                          bond.ytm > 10
-                            ? 'text-rose-700 dark:text-rose-400'
-                            : bond.ytm > 0
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-slate-500 dark:text-slate-400'
+                  {displayedList.map(({ bond, eval: ev }) => {
+                    const tm = ev.taxMetrics;
+                    return (
+                      <tr
+                        key={bond.id}
+                        onClick={() => onSelectBond(bond)}
+                        className={`cursor-pointer transition-colors ${
+                          bond.id === selectedBondId
+                            ? 'bg-sky-50/70 dark:bg-sky-950/30'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                         }`}
                       >
-                        {bond.ytm > 0 ? `+${bond.ytm.toFixed(2)}%` : `${bond.ytm.toFixed(2)}%`}
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                        {bond.remainingYears.toFixed(2)}年
-                      </td>
-                      <td className="py-3.5 px-3 text-right">
-                        <div className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                          {bond.premiumRate.toFixed(1)}%
-                        </div>
-                        <div className="text-[11px] font-mono tabular-nums text-slate-500">
-                          下修 {ev.downwardRoomPct > 0 ? `${ev.downwardRoomPct.toFixed(0)}%` : '封底'}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">
-                        {ev.whiteKnightScore}
-                      </td>
-                      <td className="py-3.5 pl-3 pr-5">
-                        <div className={`text-xs ${tierTextStyle(ev.tier)}`}>
-                          {ev.tier === 'entertainment_cap' && (
-                            <AlertTriangle className="w-3.5 h-3.5 inline mr-1 -mt-0.5" />
+                        <td className="py-3.5 pl-5 pr-3">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {bond.name}
+                            </span>
+                            <span className="text-xs font-mono tabular-nums text-slate-400">
+                              {bond.code}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            {bond.stockName} · 赎回税 {tm.redemptionTaxPerBond.toFixed(2)}元 · {bond.rating}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                          {bond.price.toFixed(2)}
+                        </td>
+                        <td className="py-3.5 px-3 text-right">
+                          <div
+                            className={`font-mono tabular-nums font-semibold ${
+                              tm.afterTaxYtm > 10
+                                ? 'text-rose-700 dark:text-rose-400'
+                                : tm.afterTaxYtm > 0
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {tm.afterTaxYtm > 0 ? `+${tm.afterTaxYtm.toFixed(2)}%` : `${tm.afterTaxYtm.toFixed(2)}%`}
+                          </div>
+                          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+                            税前 {tm.preTaxYtm > 0 ? `+${tm.preTaxYtm.toFixed(2)}%` : `${tm.preTaxYtm.toFixed(2)}%`}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 text-right">
+                          {tm.hasPutClause ? (
+                            <>
+                              <div
+                                className={`font-mono tabular-nums text-xs font-medium ${
+                                  tm.netPutProfitPerBond > 0
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                {tm.netPutReturnPct > 0 ? `+${tm.netPutReturnPct.toFixed(2)}%` : `${tm.netPutReturnPct.toFixed(2)}%`}
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {tm.inPutWindow
+                                  ? tm.isBelowPutTrigger
+                                    ? '已破回售线'
+                                    : '回售期内'
+                                  : '未进回售期'}
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-xs text-slate-400">无回售</span>
                           )}
-                          {ev.tierLabel}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          {ev.suggestedPortfolioWeightPct}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                          {bond.remainingYears.toFixed(2)}年
+                        </td>
+                        <td className="py-3.5 px-3 text-right">
+                          <div className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                            {bond.premiumRate.toFixed(1)}%
+                          </div>
+                          <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                            下修 {ev.downwardRoomPct > 0 ? `${ev.downwardRoomPct.toFixed(0)}%` : '封底'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 pl-3 pr-5">
+                          <div className={`text-xs ${tierTextStyle(ev.tier)}`}>
+                            {ev.tier === 'entertainment_cap' && (
+                              <AlertTriangle className="w-3.5 h-3.5 inline mr-1 -mt-0.5" />
+                            )}
+                            {ev.tierLabel}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            {ev.suggestedPortfolioWeightPct}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
-            {/* 移动端触控列表行（严格防溢出） */}
+            {/* 移动端触控列表行 */}
             <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/80">
-              {displayedList.map(({ bond, eval: ev }) => (
-                <button
-                  key={bond.id}
-                  type="button"
-                  onClick={() => onSelectBond(bond)}
-                  className="w-full text-left px-4 py-3.5 active:bg-slate-50 dark:active:bg-slate-800/50 transition-colors"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                          {bond.name}
-                        </span>
-                        <span className="text-xs font-mono tabular-nums text-slate-400 shrink-0">
-                          {bond.code}
-                        </span>
+              {displayedList.map(({ bond, eval: ev }) => {
+                const tm = ev.taxMetrics;
+                return (
+                  <button
+                    key={bond.id}
+                    type="button"
+                    onClick={() => onSelectBond(bond)}
+                    className="w-full text-left px-4 py-3.5 active:bg-slate-50 dark:active:bg-slate-800/50 transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            {bond.name}
+                          </span>
+                          <span className="text-xs font-mono tabular-nums text-slate-400 shrink-0">
+                            {bond.code}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {bond.stockName} · 剩{bond.remainingYears.toFixed(2)}年 · 税前
+                          {tm.preTaxYtm.toFixed(1)}%
+                        </div>
                       </div>
-                      <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {bond.stockName} · 剩{bond.remainingYears.toFixed(2)}年 · 溢价
-                        {bond.premiumRate.toFixed(1)}%
+
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                          {bond.price.toFixed(2)}元
+                        </div>
+                        <div
+                          className={`text-xs font-mono tabular-nums font-semibold ${
+                            tm.afterTaxYtm > 10
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : tm.afterTaxYtm > 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          税后 {tm.afterTaxYtm > 0 ? `+${tm.afterTaxYtm.toFixed(2)}%` : `${tm.afterTaxYtm.toFixed(2)}%`}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="text-right shrink-0">
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                        {bond.price.toFixed(2)}元
-                      </div>
-                      <div
-                        className={`text-xs font-mono tabular-nums font-semibold ${
-                          bond.ytm > 10
-                            ? 'text-rose-700 dark:text-rose-400'
-                            : bond.ytm > 0
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-slate-500'
-                        }`}
-                      >
-                        YTM {bond.ytm > 0 ? `+${bond.ytm.toFixed(2)}%` : `${bond.ytm.toFixed(2)}%`}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-2 flex items-center justify-between gap-2 text-xs">
-                    <span className={`truncate ${tierTextStyle(ev.tier)}`}>{ev.tierLabel}</span>
-                    <span className="inline-flex items-center gap-1 text-slate-400 shrink-0">
-                      <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {bond.rating} · 分{ev.whiteKnightScore}
+                    <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                      <span className={`truncate ${tierTextStyle(ev.tier)}`}>{ev.tierLabel}</span>
+                      <span className="inline-flex items-center gap-1 text-slate-400 shrink-0">
+                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {tm.hasPutClause && tm.netPutProfitPerBond > 0
+                            ? `回售税后+${tm.netPutReturnPct.toFixed(1)}%`
+                            : `扣税${tm.totalMaturityTax.toFixed(1)}元`}
+                        </span>
+                        <ChevronRight className="w-4 h-4" />
                       </span>
-                      <ChevronRight className="w-4 h-4" />
-                    </span>
-                  </div>
-                </button>
-              ))}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
 
             {visibleCount < filteredList.length && (

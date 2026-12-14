@@ -63,9 +63,11 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure Android app metadata
+      - name: Configure Android app metadata & versionCode
         run: |
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          sed -i "s/versionCode [0-9]\+/versionCode ${{ github.run_number }}/" android/app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
           cat << 'EOF' > android/app/src/main/res/values/strings.xml
           <?xml version='1.0' encoding='utf-8'?>
           <resources>
@@ -76,27 +78,55 @@ jobs:
           </resources>
           EOF
 
-      - name: Build Android Debug APK
-        working-directory: android
+      - name: Build Android APK (Signed Release if secrets configured, else Debug)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
-
-      - name: Prepare APK artifact
-        run: |
+          chmod +x android/gradlew
           mkdir -p release-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/cbond-arbitrage-debug.apk
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Keystore secret detected -> building fixed-signature Release APK"
+            (cd android && ./gradlew assembleRelease --no-daemon)
+
+            BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+            echo "Using build-tools: $BUILD_TOOLS"
+
+            "$BUILD_TOOLS/zipalign" -v -p 4 \
+              android/app/build/outputs/apk/release/app-release-unsigned.apk \
+              release-apk/app-release-aligned.apk
+
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > /tmp/release.jks
+
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks /tmp/release.jks \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out release-apk/cbond-arbitrage-release.apk \
+              release-apk/app-release-aligned.apk
+
+            "$BUILD_TOOLS/apksigner" verify --verbose release-apk/cbond-arbitrage-release.apk
+            rm -f /tmp/release.jks release-apk/app-release-aligned.apk release-apk/*.idsig
+          else
+            echo "No keystore secret configured -> falling back to Debug APK"
+            (cd android && ./gradlew assembleDebug --no-daemon)
+            cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/cbond-arbitrage-debug.apk
+          fi
 
       - name: Upload APK artifact to GitHub Actions
         uses: actions/upload-artifact@v4
         with:
           name: cbond-arbitrage-android-apk
-          path: release-apk/cbond-arbitrage-debug.apk
+          path: release-apk/*.apk
           retention-days: 30
 
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: release-apk/cbond-arbitrage-debug.apk
+          files: release-apk/*.apk
           generate_release_notes: true

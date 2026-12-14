@@ -16,6 +16,7 @@ interface EastmoneyBondRow {
   CONVERT_STOCK_CODE?: string;
   DELIST_DATE?: string | null;
   LISTING_DATE?: string | null;
+  VALUE_DATE?: string | null;
   EXPIRE_DATE?: string | null;
   RATING?: string | null;
   ACTUAL_ISSUE_SCALE?: number | null;
@@ -23,6 +24,8 @@ interface EastmoneyBondRow {
   INITIAL_TRANSFER_PRICE?: number | null;
   INTEREST_RATE_EXPLAIN?: string | null;
   REDEEM_CLAUSE?: string | null;
+  IS_SELLBACK?: string | null;
+  EXECUTE_PRICE_HS?: number | null;
 }
 
 interface JqkaBondRow {
@@ -222,7 +225,7 @@ export async function fetchLiveConvertibleMarket(): Promise<LiveMarketPayload> {
 
   // 1. 并行拉取：东财全量档案（取最新500条按到期日倒序，覆盖全部在市转债）、同花顺最新转股价、集思录全市场中位数
   const emUrl =
-    'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_BOND_CB_LIST&columns=SECURITY_CODE,SECUCODE,SECURITY_NAME_ABBR,SECURITY_SHORT_NAME,CONVERT_STOCK_CODE,DELIST_DATE,LISTING_DATE,EXPIRE_DATE,RATING,ACTUAL_ISSUE_SCALE,TRANSFER_PRICE,INITIAL_TRANSFER_PRICE,INTEREST_RATE_EXPLAIN,REDEEM_CLAUSE&pageSize=500&pageNumber=1&sortColumns=EXPIRE_DATE&sortTypes=-1';
+    'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_BOND_CB_LIST&columns=SECURITY_CODE,SECUCODE,SECURITY_NAME_ABBR,SECURITY_SHORT_NAME,CONVERT_STOCK_CODE,DELIST_DATE,LISTING_DATE,VALUE_DATE,EXPIRE_DATE,RATING,ACTUAL_ISSUE_SCALE,TRANSFER_PRICE,INITIAL_TRANSFER_PRICE,INTEREST_RATE_EXPLAIN,REDEEM_CLAUSE,IS_SELLBACK,EXECUTE_PRICE_HS&pageSize=500&pageNumber=1&sortColumns=EXPIRE_DATE&sortTypes=-1';
   const jqkaUrl = 'https://data.10jqka.com.cn/ipo/kzz/';
   const jslIndexUrl = 'https://www.jisilu.cn/data/cbnew/cb_index_quote/';
 
@@ -390,6 +393,14 @@ export async function fetchLiveConvertibleMarket(): Promise<LiveMarketPayload> {
       stockPrice: Number(stockPrice.toFixed(2)),
       remainingSizeYi: Number((row.ACTUAL_ISSUE_SCALE || 5).toFixed(2)),
       rating,
+      coupons,
+      valueDate: row.VALUE_DATE ? row.VALUE_DATE.slice(0, 10) : undefined,
+      expireDate: row.EXPIRE_DATE ? row.EXPIRE_DATE.slice(0, 10) : undefined,
+      hasPutClause: row.IS_SELLBACK !== '否',
+      putExecutePrice:
+        typeof row.EXECUTE_PRICE_HS === 'number' && row.EXECUTE_PRICE_HS >= 100
+          ? row.EXECUTE_PRICE_HS
+          : undefined,
       ...fundamentals,
       note: `实时数据（到期日 ${row.EXPIRE_DATE!.slice(0, 10)}，赎回价 ${redemptionPrice} 元，PB ${stockQuote?.pb ? stockQuote.pb.toFixed(2) : '--'}）。基本面与现金流请结合最新季报在下方核对。`,
       source: 'jisilu',

@@ -3,8 +3,10 @@ import { Capacitor } from '@capacitor/core';
 import {
   ConvertibleBond,
   DEFAULT_MARKET_CONTEXT,
+  DEFAULT_TAX_FEE_CONFIG,
   MarketContext,
   PositionPlanItem,
+  TaxFeeConfig,
 } from '../engine/strategyEngine';
 import {
   fetchLiveConvertibleMarket,
@@ -17,6 +19,7 @@ const STORAGE_KEYS = {
   market: 'cbond_shield_market_v2',
   positions: 'cbond_shield_positions_v2',
   totalCapitalWan: 'cbond_shield_capital_wan_v2',
+  taxConfig: 'cbond_shield_tax_config_v1',
   theme: 'cbond_shield_theme_v1',
   syncMeta: 'cbond_shield_sync_meta_v2',
 };
@@ -69,6 +72,16 @@ export function useBondStore() {
       // ignore
     }
     return DEFAULT_MARKET_CONTEXT;
+  });
+
+  const [taxConfig, setTaxConfig] = useState<TaxFeeConfig>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.taxConfig);
+      if (saved) return { ...DEFAULT_TAX_FEE_CONFIG, ...JSON.parse(saved) };
+    } catch {
+      // ignore
+    }
+    return DEFAULT_TAX_FEE_CONFIG;
   });
 
   const [syncMeta, setSyncMeta] = useState<SyncMeta | null>(() => {
@@ -143,6 +156,14 @@ export function useBondStore() {
       // ignore
     }
   }, [market]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.taxConfig, JSON.stringify(taxConfig));
+    } catch {
+      // ignore
+    }
+  }, [taxConfig]);
 
   useEffect(() => {
     try {
@@ -315,6 +336,8 @@ export function useBondStore() {
     bonds,
     market,
     setMarket,
+    taxConfig,
+    setTaxConfig,
     positions,
     totalCapitalWan,
     setTotalCapitalWan,

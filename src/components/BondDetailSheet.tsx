@@ -17,10 +17,13 @@ import {
   evaluateBondStrategy,
   IndustryVolatility,
   RevenueScale,
+  TaxFeeConfig,
 } from '../engine/strategyEngine';
 
 interface BondDetailSheetProps {
   bond: ConvertibleBond | null;
+  taxConfig: TaxFeeConfig;
+  onUpdateTaxConfig: (next: TaxFeeConfig) => void;
   onClose: () => void;
   onUpdateBond: (updated: ConvertibleBond) => void;
   onDeleteBond: (id: string) => void;
@@ -29,6 +32,8 @@ interface BondDetailSheetProps {
 
 export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
   bond,
+  taxConfig,
+  onUpdateTaxConfig,
   onClose,
   onUpdateBond,
   onDeleteBond,
@@ -36,7 +41,9 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
 }) => {
   if (!bond) return null;
 
-  const ev = evaluateBondStrategy(bond);
+  const ev = evaluateBondStrategy(bond, taxConfig);
+  const tm = ev.taxMetrics;
+  const taxPctLabel = `${Math.round(taxConfig.taxRate * 100)}%`;
 
   const defaultSuggestedLots =
     ev.tier === 'entertainment_cap'
@@ -53,7 +60,7 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full md:w-[500px] max-h-[92vh] md:max-h-full bg-white dark:bg-[#121A26] rounded-t-3xl md:rounded-none md:rounded-l-2xl flex flex-col overflow-hidden shadow-2xl border-t md:border-t-0 md:border-l border-slate-200 dark:border-slate-800"
+        className="w-full md:w-[540px] max-h-[92vh] md:max-h-full bg-white dark:bg-[#121A26] rounded-t-3xl md:rounded-none md:rounded-l-2xl flex flex-col overflow-hidden shadow-2xl border-t md:border-t-0 md:border-l border-slate-200 dark:border-slate-800"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="md:hidden pt-2.5 pb-1 flex justify-center">
@@ -129,6 +136,228 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
             </p>
           </div>
 
+          {/* 到期赎回 vs 条件回售 · 税后实际收益精算 */}
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0D141F] p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                  到期 vs 回售 · 税后实际收益精算
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  含买入佣金 万{taxConfig.commissionBp} · 免印花税 · 税率 {taxPctLabel}
+                </p>
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121A26] p-0.5 text-[11px] shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onUpdateTaxConfig({ ...taxConfig, taxRate: 0.2 })}
+                  className={`px-2 py-1 rounded-md font-medium transition-colors ${
+                    taxConfig.taxRate >= 0.19
+                      ? 'bg-[#0F4C81] text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  个人20%税
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateTaxConfig({ ...taxConfig, taxRate: 0 })}
+                  className={`px-2 py-1 rounded-md font-medium transition-colors ${
+                    taxConfig.taxRate === 0
+                      ? 'bg-[#0F4C81] text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  免税0%
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {/* 到期赎回实际收益 */}
+              <div className="rounded-lg bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1.5 min-w-0">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                    持有到期赎回
+                  </span>
+                  <span
+                    className={`text-sm font-bold font-mono tabular-nums ${
+                      tm.afterTaxYtm > 10
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : tm.afterTaxYtm > 0
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {tm.afterTaxYtm >= 0 ? '+' : ''}
+                    {tm.afterTaxYtm.toFixed(2)}%/年
+                  </span>
+                </div>
+
+                <div className="space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">含佣买入成本</span>
+                    <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                      {tm.effectiveBuyCost.toFixed(3)}元
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">到期赎回价(税前)</span>
+                    <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                      {bond.redemptionPrice.toFixed(2)}元
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">到期赎回扣税</span>
+                    <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                      -{tm.redemptionTaxPerBond.toFixed(2)}元
+                    </span>
+                  </div>
+                  {tm.futureCouponsPreTax > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">期间票息(税后)</span>
+                      <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                        +{(tm.futureCouponsPreTax - tm.futureCouponsTax).toFixed(2)}元
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                    <span className="text-slate-600 dark:text-slate-300 font-medium">
+                      税后总回款
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                      {tm.netMaturityCashTotal.toFixed(2)}元
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600 dark:text-slate-300 font-medium">
+                      税后净赚/张
+                    </span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums ${
+                        tm.netMaturityProfitPerBond >= 0
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {tm.netMaturityProfitPerBond >= 0 ? '+' : ''}
+                      {tm.netMaturityProfitPerBond.toFixed(2)}元 ({tm.netMaturityReturnPct >= 0 ? '+' : ''}
+                      {tm.netMaturityReturnPct.toFixed(2)}%)
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-slate-400">
+                    <span>对比：税前YTM</span>
+                    <span className="font-mono tabular-nums">
+                      {tm.preTaxYtm >= 0 ? '+' : ''}
+                      {tm.preTaxYtm.toFixed(2)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 条件回售实际收益 */}
+              <div className="rounded-lg bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1.5 min-w-0">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                    条件回售估算
+                  </span>
+                  {tm.hasPutClause ? (
+                    <span
+                      className={`text-sm font-bold font-mono tabular-nums ${
+                        tm.netPutProfitPerBond > 0
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {tm.afterTaxPutYtm >= 0 ? '+' : ''}
+                      {tm.afterTaxPutYtm.toFixed(2)}%/年
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-400">无回售条款</span>
+                  )}
+                </div>
+
+                {!tm.hasPutClause ? (
+                  <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 pt-1">
+                    该转债无有条件回售条款（多见于银行/券商金融转债），仅适用持有到期赎回或转股博弈。
+                  </p>
+                ) : (
+                  <div className="space-y-1 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">回售窗口状态</span>
+                      <span
+                        className={`font-medium ${
+                          tm.inPutWindow
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {tm.inPutWindow
+                          ? '已进入回售期'
+                          : `距回售期 ${Math.max(0.1, bond.remainingYears - 2).toFixed(2)}年`}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">70%触发价/正股</span>
+                      <span
+                        className={`font-mono tabular-nums ${
+                          tm.isBelowPutTrigger
+                            ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                            : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {tm.putTriggerPrice.toFixed(2)} /{' '}
+                        {bond.stockPrice > 0 ? bond.stockPrice.toFixed(2) : '--'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">回售价(100+息)</span>
+                      <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                        {tm.putPreTaxPrice.toFixed(2)}元
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">回售利息扣税</span>
+                      <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                        -{tm.putTaxPerBond.toFixed(2)}元
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                      <span className="text-slate-600 dark:text-slate-300 font-medium">
+                        税后回售到手
+                      </span>
+                      <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                        {tm.putAfterTaxPrice.toFixed(2)}元
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600 dark:text-slate-300 font-medium">
+                        税后净赚/张
+                      </span>
+                      <span
+                        className={`font-mono font-semibold tabular-nums ${
+                          tm.netPutProfitPerBond >= 0
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {tm.netPutProfitPerBond >= 0 ? '+' : ''}
+                        {tm.netPutProfitPerBond.toFixed(2)}元 ({tm.netPutReturnPct >= 0 ? '+' : ''}
+                        {tm.netPutReturnPct.toFixed(2)}%)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-slate-400">
+                      <span>按等待期估算</span>
+                      <span className="font-mono tabular-nums">
+                        {tm.putYearsEstimate.toFixed(2)}年 · 100元本金免税
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* 6 宫格量化数据（移动端 2 列避免挤压溢出，宽屏 3 列） */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 min-w-0">
@@ -142,20 +371,20 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
             </div>
 
             <div className="rounded-xl bg-slate-50 dark:bg-[#0D141F] border border-slate-200/70 dark:border-slate-800 p-3 min-w-0">
-              <div className="text-[11px] text-slate-500">到期税前YTM</div>
+              <div className="text-[11px] text-slate-500">到期税后YTM</div>
               <div
                 className={`mt-1 text-base font-bold font-mono tabular-nums ${
-                  bond.ytm > 10
+                  tm.afterTaxYtm > 10
                     ? 'text-rose-600 dark:text-rose-400'
-                    : bond.ytm > 0
+                    : tm.afterTaxYtm > 0
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                {bond.ytm > 0 ? `+${bond.ytm.toFixed(2)}%` : `${bond.ytm.toFixed(2)}%`}
+                {tm.afterTaxYtm > 0 ? `+${tm.afterTaxYtm.toFixed(2)}%` : `${tm.afterTaxYtm.toFixed(2)}%`}
               </div>
               <div className="text-[11px] text-slate-400 truncate">
-                赎回价 {bond.redemptionPrice.toFixed(1)}元
+                税前 {tm.preTaxYtm.toFixed(2)}% · 扣税{tm.totalMaturityTax.toFixed(2)}元
               </div>
             </div>
 
@@ -165,7 +394,7 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
                 {bond.remainingYears.toFixed(2)}年
               </div>
               <div className="text-[11px] text-slate-400 truncate">
-                约 {Math.round(bond.remainingYears * 365)} 天
+                {bond.expireDate ? `到期 ${bond.expireDate}` : `约 ${Math.round(bond.remainingYears * 365)} 天`}
               </div>
             </div>
 
@@ -214,10 +443,13 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
                 {ev.optionPathLabel}
               </div>
               <div className="text-slate-500 dark:text-slate-400">
-                到期赎回价绝对差额：
+                持有到期税后净收益率：
                 <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200 ml-1">
-                  {ev.redemptionFloorPct >= 0 ? '+' : ''}
-                  {ev.redemptionFloorPct.toFixed(2)}%
+                  {tm.netMaturityReturnPct >= 0 ? '+' : ''}
+                  {tm.netMaturityReturnPct.toFixed(2)}%
+                </span>
+                <span className="ml-1.5 text-[11px] text-slate-400">
+                  (税后总回款 {tm.netMaturityCashTotal.toFixed(2)}元)
                 </span>
               </div>
             </div>

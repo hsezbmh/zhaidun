@@ -3,6 +3,18 @@ export type RevenueScale = 'large_stable' | 'medium_stable' | 'shrinking' | 'sev
 export type AssetBacking = 'heavy_valuable' | 'moderate' | 'light_or_impaired';
 export type IndustryVolatility = 'high_cyclical' | 'high_tech' | 'medium' | 'low_defensive';
 
+export interface TaxFeeConfig {
+  /** 个人所得税率：A股个人投资者可转债票息及到期赎回溢价部分固定 20% (0.20)，机构/免税可设为 0 */
+  taxRate: number;
+  /** 买入券商佣金（单位：万分之几，如 0.5 表示万0.5 = 0.005%），转债免印花税与过户费 */
+  commissionBp: number;
+}
+
+export const DEFAULT_TAX_FEE_CONFIG: TaxFeeConfig = {
+  taxRate: 0.2,
+  commissionBp: 0.5,
+};
+
 export interface ConvertibleBond {
   id: string;
   code: string;
@@ -19,6 +31,12 @@ export interface ConvertibleBond {
   stockPrice: number; // 正股价 (元)
   remainingSizeYi: number; // 剩余规模 (亿元)
   rating: string; // 信用评级
+  // 到期与回售税费精准计算所需字段
+  coupons?: number[]; // 各年票面利率 (%)，如 [0.2, 0.4, 0.6, 1.5, 1.8, 2.0]
+  valueDate?: string; // 起息日 YYYY-MM-DD
+  expireDate?: string; // 到期日 YYYY-MM-DD
+  hasPutClause?: boolean; // 是否有有条件回售条款（默认 true，最后2个计息年度触发）
+  putExecutePrice?: number; // 历史/公告回售价参考
   // 第⑤条基本面与白衣骑士因子
   cashFlowTrend: CashFlowTrend;
   revenueScale: RevenueScale;
@@ -30,25 +48,54 @@ export interface ConvertibleBond {
   updatedAt?: string;
 }
 
+export interface TaxAdjustedYieldMetrics {
+  buyFeePerBond: number; // 每张买入佣金 (元)
+  effectiveBuyCost: number; // 含佣金买入成本 (元/张)
+  // 到期赎回维度
+  preTaxYtm: number; // 到期税前年化 (%)
+  afterTaxYtm: number; // 到期税后实际年化 (%)
+  redemptionTaxPerBond: number; // 到期赎回扣税 (元/张) = max(0, 赎回价-100)*taxRate
+  futureCouponsPreTax: number; // 期间未来票息税前合计 (元/张，不含已含在赎回价里的最后一年)
+  futureCouponsTax: number; // 期间未来票息扣税 (元/张)
+  totalMaturityTax: number; // 到期总扣税额 (元/张)
+  afterTaxRedemptionPrice: number; // 到期最后一次实际到手价 (元/张)
+  netMaturityCashTotal: number; // 持有到期税后总回款 (含期间税后票息)
+  netMaturityProfitPerBond: number; // 持有到期税后净收益 (元/张，已扣佣金与税)
+  netMaturityReturnPct: number; // 持有到期税后总收益率 (%)
+  // 回售维度（最后两个计息年度，通常正股连续30日<转股价70%触发）
+  hasPutClause: boolean;
+  inPutWindow: boolean; // 当前是否已进入最后2个计息年度回售期
+  putTriggerPrice: number; // 回售触发价 = 转股价 * 70%
+  isBelowPutTrigger: boolean; // 当前正股是否低于回售触发价
+  accruedInterest: number; // 当前估算当期应计利息 (元/张)
+  putPreTaxPrice: number; // 回售税前价 = 100 + 应计利息
+  putTaxPerBond: number; // 回售利息税 = 应计利息 * taxRate
+  putAfterTaxPrice: number; // 回售税后实际到手价 (元/张)
+  putYearsEstimate: number; // 预计最快触发回售等待年限 (年)
+  netPutProfitPerBond: number; // 回售税后净收益 (元/张，已扣佣金与税)
+  netPutReturnPct: number; // 回售税后绝对收益率 (%)
+  afterTaxPutYtm: number; // 回售税后估算年化收益率 (%)
+}
+
 export interface MarketContext {
-  currentMedianPrice: number; // 当前全市场转债价格中位数，默认 126.121
-  historicalLowMedian: number; // 历史最低中位数，默认 95
-  year2024BottomMedian: number; // 24年大底中位数，默认 105
+  currentMedianPrice: number;
+  historicalLowMedian: number;
+  year2024BottomMedian: number;
   updatedDate: string;
 }
 
 export type StrategyTier =
-  | 'core_arbitrage'      // 规则④核心区：0~5% YTM, 100~110元, <=1年, 偿债可控 + 期权路径清晰
-  | 'credit_sweet_spot'   // 规则③性价比区：2~10% YTM，质地略有瑕疵但能还债（如通22、江山）
-  | 'entertainment_cap'   // 规则③高危娱乐区：>10% YTM（如闻泰、美锦、三房），强制单户<=500张
-  | 'fundamental_exclude' // 规则⑤基本面排雷剔除：现金流负且萎缩 / 偿债极度困难且无白衣骑士
-  | 'watchlist_other';    // 不满足临期/价格/负收益率条件，暂作观察
+  | 'core_arbitrage'
+  | 'credit_sweet_spot'
+  | 'entertainment_cap'
+  | 'fundamental_exclude'
+  | 'watchlist_other';
 
 export type OptionPathType =
-  | 'high_premium_downward_room' // 溢价率高 + 具备下修空间（转股价显著高于每股净资产）
-  | 'low_premium_bvps_locked'    // 溢价率本身不高 + 下修被净资产封死（正股弹性直连）
-  | 'high_premium_bvps_locked'   // 溢价率高但下修被净资产封死（期权弹性偏弱）
-  | 'balanced_option';           // 常规温和弹性
+  | 'high_premium_downward_room'
+  | 'low_premium_bvps_locked'
+  | 'high_premium_bvps_locked'
+  | 'balanced_option';
 
 export interface StrategyEvaluation {
   tier: StrategyTier;
@@ -56,17 +103,18 @@ export interface StrategyEvaluation {
   actionSummary: string;
   optionPath: OptionPathType;
   optionPathLabel: string;
-  downwardRoomPct: number; // 下修空间 = (转股价 - 每股净资产) / 转股价 * 100%
-  isNegativeTimeValueCall: boolean; // 是否构成“时间价值为负的看涨期权”
-  redemptionFloorPct: number; // 相对到期赎回价的绝对差额空间 (%)
-  maxRecommendedLotsPerAccount: number | null; // 单户张数上限（>10% YTM强制500张）
-  suggestedPortfolioWeightPct: string; // 建议单只仓位占比
-  whiteKnightScore: number; // 0~100 仅基于规则⑤四个透明因子的结构化评分
+  downwardRoomPct: number;
+  isNegativeTimeValueCall: boolean;
+  redemptionFloorPct: number;
+  maxRecommendedLotsPerAccount: number | null;
+  suggestedPortfolioWeightPct: string;
+  whiteKnightScore: number;
   passedRule4Price: boolean;
   passedRule4Ytm: boolean;
   passedRule4Maturity: boolean;
   riskFlags: string[];
   positiveDrivers: string[];
+  taxMetrics: TaxAdjustedYieldMetrics;
 }
 
 export interface ScreenerFilters {
@@ -79,23 +127,209 @@ export interface ScreenerFilters {
   excludeBadCashFlow: boolean;
   onlyWhiteKnightOrHighVol: boolean;
   searchQuery: string;
-  sortBy: 'ytm_desc' | 'ytm_asc' | 'price_asc' | 'maturity_asc' | 'white_knight_desc';
+  sortBy: 'ytm_desc' | 'ytm_asc' | 'put_ytm_desc' | 'price_asc' | 'maturity_asc' | 'white_knight_desc';
 }
 
 export interface PositionPlanItem {
   bondId: string;
-  lots: number; // 持有/计划买入张数 (10张=1手，1张面值100元)
-  accounts: number; // 使用账户数（用于校验单户500张红线）
+  lots: number;
+  accounts: number;
 }
 
 export const DEFAULT_MARKET_CONTEXT: MarketContext = {
   currentMedianPrice: 126.121,
   historicalLowMedian: 95.0,
   year2024BottomMedian: 105.0,
-  updatedDate: '2026-12-09',
+  updatedDate: '2026-12-13',
 };
 
 export const ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT = 500;
+
+/**
+ * 求解现金流内部收益率 IRR (%)
+ */
+export function solveCashflowIrr(
+  cost: number,
+  cashflows: { t: number; cf: number }[]
+): number {
+  if (cost <= 0 || cashflows.length === 0) return 0;
+
+  if (cashflows.length === 1) {
+    const { t, cf } = cashflows[0];
+    if (t <= 0.005 || cf <= 0) return 0;
+    const irr = (Math.pow(cf / cost, 1 / t) - 1) * 100;
+    return Number(Math.max(-95, Math.min(200, irr)).toFixed(2));
+  }
+
+  let lo = -0.88;
+  let hi = 3.5;
+  for (let i = 0; i < 52; i++) {
+    const mid = (lo + hi) / 2;
+    let pv = 0;
+    for (const item of cashflows) {
+      pv += item.cf / Math.pow(1 + mid, item.t);
+    }
+    if (pv > cost) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const irr = ((lo + hi) / 2) * 100;
+  return Number(Math.max(-95, Math.min(200, irr)).toFixed(2));
+}
+
+/**
+ * 核心税费与实际收益计算引擎（严格遵循中国A股个人可转债到期赎回与回售扣税规则）
+ * - 买入成本：现价 × (1 + 万分佣金)，免印花税与过户费
+ * - 期间票息：每期票面利息按 20% 代扣个人所得税
+ * - 到期赎回：超出 100 元面值部分 (赎回价 - 100) 全额按 20% 扣个人所得税
+ * - 条件回售：100 元本金免税，当期应计利息按 20% 扣个人所得税
+ */
+export function computeAfterTaxYields(
+  bond: ConvertibleBond,
+  config: TaxFeeConfig = DEFAULT_TAX_FEE_CONFIG
+): TaxAdjustedYieldMetrics {
+  const taxRate = Math.max(0, Math.min(0.5, config.taxRate));
+  const commissionRate = Math.max(0, config.commissionBp) / 10_000;
+  const coupons = bond.coupons && bond.coupons.length >= 4 ? bond.coupons : [0.3, 0.5, 1.0, 1.5, 1.8, 2.0];
+  const remainingYears = Math.max(0.01, bond.remainingYears);
+
+  const buyFeePerBond = Number((bond.price * commissionRate).toFixed(4));
+  const effectiveBuyCost = bond.price + buyFeePerBond;
+
+  // 1. 构建未来现金流（税前 & 税后）
+  const fullFutureCoupons = Math.max(0, Math.ceil(remainingYears) - 1);
+  const totalYears = coupons.length || 6;
+
+  const preTaxFlows: { t: number; cf: number }[] = [];
+  const afterTaxFlows: { t: number; cf: number }[] = [];
+
+  let futureCouponsPreTax = 0;
+  let futureCouponsTax = 0;
+
+  for (let i = 0; i < fullFutureCoupons; i++) {
+    const t = remainingYears - (fullFutureCoupons - i);
+    if (t > 0.01) {
+      const couponIdx = Math.max(0, totalYears - 1 - (fullFutureCoupons - i));
+      const c = coupons[couponIdx] ?? 1.0;
+      const cTax = c * taxRate;
+      futureCouponsPreTax += c;
+      futureCouponsTax += cTax;
+      preTaxFlows.push({ t, cf: c });
+      afterTaxFlows.push({ t, cf: c - cTax });
+    }
+  }
+
+  // 到期赎回价超出 100 元面值的部分按 taxRate (20%) 征税
+  const redemptionExcess = Math.max(0, bond.redemptionPrice - 100);
+  const redemptionTaxPerBond = Number((redemptionExcess * taxRate).toFixed(3));
+  const afterTaxRedemptionPrice = Number((bond.redemptionPrice - redemptionTaxPerBond).toFixed(3));
+
+  preTaxFlows.push({ t: remainingYears, cf: bond.redemptionPrice });
+  afterTaxFlows.push({ t: remainingYears, cf: afterTaxRedemptionPrice });
+
+  const preTaxYtm = solveCashflowIrr(bond.price, preTaxFlows);
+  const afterTaxYtm = solveCashflowIrr(effectiveBuyCost, afterTaxFlows);
+
+  const totalMaturityTax = Number((redemptionTaxPerBond + futureCouponsTax).toFixed(3));
+  const netMaturityCashTotal = Number(
+    (afterTaxRedemptionPrice + (futureCouponsPreTax - futureCouponsTax)).toFixed(3)
+  );
+  const netMaturityProfitPerBond = Number((netMaturityCashTotal - effectiveBuyCost).toFixed(3));
+  const netMaturityReturnPct = Number(
+    ((netMaturityProfitPerBond / effectiveBuyCost) * 100).toFixed(2)
+  );
+
+  // 2. 回售税后收益测算
+  const hasPutClause = bond.hasPutClause !== false;
+  const inPutWindow = hasPutClause && remainingYears <= 2.0;
+  const putTriggerPrice = Number((bond.convertPrice * 0.7).toFixed(2));
+  const isBelowPutTrigger =
+    bond.stockPrice > 0 && putTriggerPrice > 0 && bond.stockPrice < putTriggerPrice;
+
+  // 当前所处计息年度与应计利息估算
+  const elapsedYearsInCycle = Math.max(0, totalYears - remainingYears);
+  const currentYearIndex = Math.min(totalYears - 1, Math.max(0, Math.floor(elapsedYearsInCycle)));
+  const currentYearCoupon = coupons[currentYearIndex] ?? 1.5;
+  const yearFractionElapsed = elapsedYearsInCycle - Math.floor(elapsedYearsInCycle);
+  const accruedInterest = Number((currentYearCoupon * yearFractionElapsed).toFixed(3));
+
+  // 回售税前价：100 + 当期应计利息（若正处回售期且不足触发期，按未来预计触发时点估算额外约2个月应计利息）
+  const putYearsEstimate = !hasPutClause
+    ? remainingYears
+    : inPutWindow
+      ? isBelowPutTrigger
+        ? Math.min(remainingYears, 0.16) // 已破回售线，约 30 交易日 + 申报期 ≈ 0.16 年
+        : Math.min(remainingYears, 0.35) // 在回售期但未破线，按约 4 个月保守估算
+      : Math.min(remainingYears, Number((remainingYears - 2.0 + 0.18).toFixed(2))); // 尚未进入最后2年
+
+  // 估算回售执行时的应计利息（不超过当年票面利率）
+  const putYearIdx = Math.min(
+    totalYears - 1,
+    Math.max(0, Math.floor(totalYears - Math.max(0.01, remainingYears - putYearsEstimate)))
+  );
+  const estAccruedAtPut = Number(
+    Math.min(
+      coupons[putYearIdx] ?? 1.5,
+      inPutWindow
+        ? accruedInterest + (coupons[putYearIdx] ?? 1.5) * Math.min(0.5, putYearsEstimate)
+        : (coupons[putYearIdx] ?? 1.5) * 0.25
+    ).toFixed(3)
+  );
+
+  const putPreTaxPrice = Number((100 + estAccruedAtPut).toFixed(3));
+  const putTaxPerBond = Number((estAccruedAtPut * taxRate).toFixed(3));
+  const putAfterTaxPrice = Number((putPreTaxPrice - putTaxPerBond).toFixed(3));
+
+  // 若等待进入回售期超过 1 年，期间可能先收到整年税后票息
+  const putFlows: { t: number; cf: number }[] = [];
+  let putInterimNetCoupons = 0;
+  const putFullCoupons = Math.max(0, Math.floor(putYearsEstimate));
+  for (let i = 0; i < putFullCoupons; i++) {
+    const t = i + 1;
+    if (t < putYearsEstimate - 0.05) {
+      const cIdx = Math.min(totalYears - 1, currentYearIndex + i);
+      const netC = (coupons[cIdx] ?? 1.0) * (1 - taxRate);
+      putInterimNetCoupons += netC;
+      putFlows.push({ t, cf: netC });
+    }
+  }
+  putFlows.push({ t: Math.max(0.08, putYearsEstimate), cf: putAfterTaxPrice });
+
+  const netPutProfitPerBond = Number(
+    (putAfterTaxPrice + putInterimNetCoupons - effectiveBuyCost).toFixed(3)
+  );
+  const netPutReturnPct = Number(((netPutProfitPerBond / effectiveBuyCost) * 100).toFixed(2));
+  const afterTaxPutYtm = solveCashflowIrr(effectiveBuyCost, putFlows);
+
+  return {
+    buyFeePerBond,
+    effectiveBuyCost: Number(effectiveBuyCost.toFixed(4)),
+    preTaxYtm,
+    afterTaxYtm,
+    redemptionTaxPerBond,
+    futureCouponsPreTax: Number(futureCouponsPreTax.toFixed(3)),
+    futureCouponsTax: Number(futureCouponsTax.toFixed(3)),
+    totalMaturityTax,
+    afterTaxRedemptionPrice,
+    netMaturityCashTotal,
+    netMaturityProfitPerBond,
+    netMaturityReturnPct,
+    hasPutClause,
+    inPutWindow,
+    putTriggerPrice,
+    isBelowPutTrigger,
+    accruedInterest,
+    putPreTaxPrice,
+    putTaxPerBond,
+    putAfterTaxPrice,
+    putYearsEstimate: Number(putYearsEstimate.toFixed(2)),
+    netPutProfitPerBond,
+    netPutReturnPct,
+    afterTaxPutYtm,
+  };
+}
 
 /**
  * 计算全市场水位指标（策略第①条）
@@ -106,23 +340,29 @@ export function evaluateMarketPosition(ctx: MarketContext) {
   const dropTo2024Pct = (dropTo2024Bottom / ctx.currentMedianPrice) * 100;
   const dropToHistPct = (dropToHistoricalLow / ctx.currentMedianPrice) * 100;
 
-  // 相对 95 ~ 135 区间的水位百分比
   const rangeMin = ctx.historicalLowMedian;
   const rangeMax = 135;
-  const positionPct = Math.min(100, Math.max(0, ((ctx.currentMedianPrice - rangeMin) / (rangeMax - rangeMin)) * 100));
+  const positionPct = Math.min(
+    100,
+    Math.max(0, ((ctx.currentMedianPrice - rangeMin) / (rangeMax - rangeMin)) * 100)
+  );
 
   let regimeLabel = '中高位防御区间';
-  let regimeAdvice = '全市场价格中位数距离24年大底与历史极值底仍有约20元以上回调空间，不宜追高双高转债，应通过临期正收益债的刚兑时间锚来对冲整体杀估值风险。';
+  let regimeAdvice =
+    '全市场价格中位数距离24年大底与历史极值底仍有约20元以上回调空间，不宜追高双高转债，应通过临期正收益债的刚兑时间锚来对冲整体杀估值风险。';
 
   if (ctx.currentMedianPrice <= ctx.year2024BottomMedian + 3) {
     regimeLabel = '历史底部击球区';
-    regimeAdvice = '市场中位数已贴近24年大底，整体安全边际极厚，可适当放宽期限与溢价率，积极布局双低与周期高弹性转债。';
+    regimeAdvice =
+      '市场中位数已贴近24年大底，整体安全边际极厚，可适当放宽期限与溢价率，积极布局双低与周期高弹性转债。';
   } else if (ctx.currentMedianPrice <= 116) {
     regimeLabel = '中性偏低性价比区';
-    regimeAdvice = '全市场向下杀跌空间收窄，临期正收益与低价下修博弈胜率同步提升，可稳步提升仓位。';
+    regimeAdvice =
+      '全市场向下杀跌空间收窄，临期正收益与低价下修博弈胜率同步提升，可稳步提升仓位。';
   } else if (ctx.currentMedianPrice >= 130) {
     regimeLabel = '高位谨慎防御区';
-    regimeAdvice = '价格中位数处于历史偏高分位，极端回调幅度可达25元以上，严守100~110元临期债底线，拒绝高溢价裸奔。';
+    regimeAdvice =
+      '价格中位数处于历史偏高分位，极端回调幅度可达25元以上，严守100~110元临期债底线，拒绝高溢价裸奔。';
   }
 
   return {
@@ -137,37 +377,60 @@ export function evaluateMarketPosition(ctx: MarketContext) {
 }
 
 /**
- * 核心五维转债套利策略评估引擎（完整实现策略 ①②③④⑤ 条逻辑）
+ * 核心五维转债套利策略评估引擎（全面采用税后实际到期/回售收益率）
  */
-export function evaluateBondStrategy(bond: ConvertibleBond): StrategyEvaluation {
+export function evaluateBondStrategy(
+  bond: ConvertibleBond,
+  taxConfig: TaxFeeConfig = DEFAULT_TAX_FEE_CONFIG
+): StrategyEvaluation {
+  const taxMetrics = computeAfterTaxYields(bond, taxConfig);
+  const netYtm = taxMetrics.afterTaxYtm;
+
   const riskFlags: string[] = [];
   const positiveDrivers: string[] = [];
 
-  // 1. 规则④三大硬筛选指标
-  const passedRule4Ytm = bond.ytm >= 0 && bond.ytm <= 5;
+  // 1. 规则④三大硬筛选指标（以税后实际到期收益率 netYtm 为准！）
+  const passedRule4Ytm = netYtm >= 0 && netYtm <= 5;
   const passedRule4Price = bond.price >= 100 && bond.price <= 110;
   const passedRule4Maturity = bond.remainingYears > 0 && bond.remainingYears <= 1.0;
 
+  // 税负拖累提醒：到期赎回税超过 2 元/张时显式提示（如 118 元高赎回价债）
+  if (taxMetrics.redemptionTaxPerBond >= 2.0) {
+    riskFlags.push(
+      `高赎回税负提示：到期赎回价 ${bond.redemptionPrice} 元，个人持至到期需扣税 ${taxMetrics.redemptionTaxPerBond.toFixed(2)} 元/张，实际到期到手 ${taxMetrics.afterTaxRedemptionPrice.toFixed(2)} 元（税前 ${taxMetrics.preTaxYtm.toFixed(2)}% → 税后 ${netYtm.toFixed(2)}%）`
+    );
+  }
+
+  // 回售套利亮点提醒（当已进入回售期且跌破回售触发价且税后回售正收益）
+  if (taxMetrics.inPutWindow && taxMetrics.isBelowPutTrigger && taxMetrics.netPutProfitPerBond > 0) {
+    positiveDrivers.push(
+      `触发回售博弈条件：正股(${bond.stockPrice.toFixed(2)})低于70%回售线(${taxMetrics.putTriggerPrice.toFixed(2)})，税后回售到手约 ${taxMetrics.putAfterTaxPrice.toFixed(2)} 元，扣税费后净赚 ${taxMetrics.netPutProfitPerBond.toFixed(2)} 元/张 (+${taxMetrics.netPutReturnPct.toFixed(2)}%)`
+    );
+  }
+
   // 2. 下修空间测算（受每股净资产 BVPS 封底约束）
   const downwardRoomPct =
-    bond.convertPrice > 0
+    bond.convertPrice > 0 && bond.bvps > 0
       ? ((bond.convertPrice - Math.max(0, bond.bvps)) / bond.convertPrice) * 100
       : 0;
-  const hasDownwardRoom = downwardRoomPct >= 15; // 转股价高于每股净资产15%以上视为具备有效下修空间
-  const bvpsLocked = downwardRoomPct < 10; // 转股价贴近或低于净资产，下修被净资产封死
+  const hasDownwardRoom = downwardRoomPct >= 15;
+  const bvpsLocked = bond.bvps > 0 && downwardRoomPct < 10;
 
-  // 判定期权博弈路径（规则④核心）
   let optionPath: OptionPathType = 'balanced_option';
   let optionPathLabel = '常规温和期权结构';
 
   if (bond.premiumRate >= 30 && hasDownwardRoom) {
     optionPath = 'high_premium_downward_room';
     optionPathLabel = '高溢价 + 具备下修空间（博弈主动下修促转股）';
-    positiveDrivers.push(`转股价(${bond.convertPrice.toFixed(2)})高于净资产(${bond.bvps.toFixed(2)})，具备约 ${downwardRoomPct.toFixed(1)}% 下修空间`);
+    positiveDrivers.push(
+      `转股价(${bond.convertPrice.toFixed(2)})高于净资产(${bond.bvps.toFixed(2)})，具备约 ${downwardRoomPct.toFixed(1)}% 下修空间`
+    );
   } else if (bond.premiumRate < 28 && bvpsLocked) {
     optionPath = 'low_premium_bvps_locked';
     optionPathLabel = '低溢价 + 下修被净资产封死（正股反弹直连弹性）';
-    positiveDrivers.push(`溢价率仅 ${bond.premiumRate.toFixed(1)}%，虽无下修空间但股性活跃，正股走强可直接拉动转债`);
+    positiveDrivers.push(
+      `溢价率仅 ${bond.premiumRate.toFixed(1)}%，虽无下修空间但股性活跃，正股走强可直接拉动转债`
+    );
   } else if (bond.premiumRate >= 30 && bvpsLocked) {
     optionPath = 'high_premium_bvps_locked';
     optionPathLabel = '高溢价且下修被净资产封死（纯债兑付为主，期权弹性弱）';
@@ -177,18 +440,21 @@ export function evaluateBondStrategy(bond: ConvertibleBond): StrategyEvaluation 
     optionPathLabel = `溢价率 ${bond.premiumRate.toFixed(1)}%，下修缓冲 ${Math.max(0, downwardRoomPct).toFixed(1)}%`;
   }
 
-  // 3. 到期赎回价保护测算（规则②）
-  const redemptionFloorPct = ((bond.redemptionPrice - bond.price) / bond.price) * 100;
-  if (bond.remainingYears <= 1.0 && bond.ytm > 0) {
-    positiveDrivers.push(`剩余仅 ${bond.remainingYears.toFixed(2)} 年到期，赎回价 ${bond.redemptionPrice.toFixed(1)} 元提供明确时间收敛锚`);
-  } else if (bond.remainingYears <= 1.8 && bond.ytm > 0) {
-    positiveDrivers.push(`剩余 ${bond.remainingYears.toFixed(2)} 年临近兑付窗口，债底保护逐步增强`);
+  // 3. 税后到期赎回价保护测算（规则②）
+  const redemptionFloorPct = taxMetrics.netMaturityReturnPct;
+  if (bond.remainingYears <= 1.0 && netYtm > 0) {
+    positiveDrivers.push(
+      `剩余 ${bond.remainingYears.toFixed(2)} 年到期，税后实际到手 ${taxMetrics.afterTaxRedemptionPrice.toFixed(2)} 元（税后年化 +${netYtm.toFixed(2)}%）`
+    );
+  } else if (bond.remainingYears <= 1.8 && netYtm > 0) {
+    positiveDrivers.push(
+      `剩余 ${bond.remainingYears.toFixed(2)} 年临近兑付窗口，税后到期年化 +${netYtm.toFixed(2)}%`
+    );
   }
 
-  // 4. 规则⑤：排雷与白衣骑士质量打分（完全透明的四维加权）
+  // 4. 规则⑤：排雷与白衣骑士评分
   let whiteKnightScore = 0;
 
-  // 4a. 经营性现金流 (0~30分)
   if (bond.cashFlowTrend === 'positive_growing') {
     whiteKnightScore += 30;
     positiveDrivers.push('经营性现金流为正且持续改善，内生造血稳健');
@@ -203,10 +469,9 @@ export function evaluateBondStrategy(bond: ConvertibleBond): StrategyEvaluation 
     riskFlags.push('触及第⑤条排雷红线：经营性现金流为负且持续萎缩');
   }
 
-  // 4b. 营收体量与稳定性 (0~25分)
   if (bond.revenueScale === 'large_stable') {
     whiteKnightScore += 25;
-    positiveDrivers.push('营收体量较大且未萎缩，具备区域/产业重要性及“白衣骑士”兜底价值');
+    positiveDrivers.push('营收体量较大且未萎缩，具备“白衣骑士”兜底价值');
   } else if (bond.revenueScale === 'medium_stable') {
     whiteKnightScore += 18;
   } else if (bond.revenueScale === 'shrinking') {
@@ -217,10 +482,9 @@ export function evaluateBondStrategy(bond: ConvertibleBond): StrategyEvaluation 
     riskFlags.push('触及第⑤条排雷红线：营收严重萎缩，丧失白衣骑士救援吸引力');
   }
 
-  // 4c. 重资产/设备资产价值 (0~25分)
   if (bond.assetBacking === 'heavy_valuable') {
     whiteKnightScore += 25;
-    positiveDrivers.push('具备真实厂房/设备或牌照重资产底价，即使遇困也易获并购重组救援');
+    positiveDrivers.push('具备真实厂房/设备或牌照重资产底价，遇困易获并购重组救援');
   } else if (bond.assetBacking === 'moderate') {
     whiteKnightScore += 14;
   } else {
@@ -228,7 +492,6 @@ export function evaluateBondStrategy(bond: ConvertibleBond): StrategyEvaluation 
     riskFlags.push('轻资产或资产减值严重，违约情形下缺乏重资产变现托底');
   }
 
-  // 4d. 行业波动率 (0~20分)
   if (bond.industryVolatility === 'high_cyclical') {
     whiteKnightScore += 20;
     positiveDrivers.push('高波动周期行业属性，放大免费看涨期权的向上爆发弹性');
@@ -241,7 +504,7 @@ export function evaluateBondStrategy(bond: ConvertibleBond): StrategyEvaluation 
     whiteKnightScore += 6;
   }
 
-  // 5. 偿债能力校验（规则②③④）
+  // 5. 偿债能力校验
   const repayable = bond.balanceSheetRepayable === 'strong' || bond.balanceSheetRepayable === 'manageable';
   const severeFundamentalFailure =
     (bond.cashFlowTrend === 'negative_shrinking' && bond.revenueScale === 'severe_decline') ||
@@ -255,31 +518,35 @@ export function evaluateBondStrategy(bond: ConvertibleBond): StrategyEvaluation 
     positiveDrivers.push('资产负债表可覆盖到期还本（或努努力还得起），刚兑置信度高');
   }
 
-  // 6. 负时间价值看涨期权判定（规则④灵魂）
+  // 6. 负时间价值看涨期权判定（以税后正收益 netYtm > 0 为前提！）
   const isNegativeTimeValueCall =
-    bond.ytm > 0 &&
-    bond.ytm <= 10 &&
+    netYtm > 0 &&
+    netYtm <= 10 &&
     bond.price <= 112 &&
     repayable &&
-    (optionPath === 'high_premium_downward_room' || optionPath === 'low_premium_bvps_locked' || optionPath === 'balanced_option');
+    optionPath !== 'high_premium_bvps_locked';
 
-  // 7. 最终策略分级（严格遵循规则③④⑤优先级）
+  // 7. 最终策略分级（税后实际 YTM > 10% 同样严格触发 500 张红线！）
   let tier: StrategyTier;
   let tierLabel: string;
   let actionSummary: string;
   let maxRecommendedLotsPerAccount: number | null = null;
   let suggestedPortfolioWeightPct = '观望';
 
-  if (bond.ytm > 10) {
-    // 规则③绝对红线：到期年化收益率 > 10% 隐含显著违约风险，严禁大体量介入，单户上限500张
+  if (netYtm > 10 || taxMetrics.preTaxYtm > 12) {
     tier = 'entertainment_cap';
-    tierLabel = '娱乐仓警戒（YTM>10%）';
+    tierLabel = '娱乐仓警戒（高违约定价）';
     maxRecommendedLotsPerAccount = ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT;
     suggestedPortfolioWeightPct = '单户 ≤ 500张（娱乐仓）';
-    riskFlags.unshift(`到期收益率达 ${bond.ytm.toFixed(2)}%（超过10%信用警界线），市场已计入到期还不起钱的违约风险`);
+    riskFlags.unshift(
+      `税后实际到期年化高达 ${netYtm.toFixed(2)}%（税前 ${taxMetrics.preTaxYtm.toFixed(2)}%），市场已计入到期还不起钱的违约风险`
+    );
     actionSummary =
-      '严禁大体量介入！属于高违约定价区（如闻泰/美锦/三房类），若博弈超跌反弹或反转，单户严格封顶 500 张娱乐即可。';
-  } else if (severeFundamentalFailure || (bond.cashFlowTrend === 'negative_shrinking' && bond.assetBacking !== 'heavy_valuable')) {
+      '严禁大体量介入！属于高违约定价区（如闻泰/美锦/三房类），若博弈超跌或回售反转，单户严格封顶 500 张娱乐即可。';
+  } else if (
+    severeFundamentalFailure ||
+    (bond.cashFlowTrend === 'negative_shrinking' && bond.assetBacking !== 'heavy_valuable')
+  ) {
     tier = 'fundamental_exclude';
     tierLabel = '基本面排雷剔除';
     maxRecommendedLotsPerAccount = 0;
@@ -295,40 +562,40 @@ export function evaluateBondStrategy(bond: ConvertibleBond): StrategyEvaluation 
     optionPath !== 'high_premium_bvps_locked'
   ) {
     tier = 'core_arbitrage';
-    tierLabel = '核心套利池（规则④标准）';
+    tierLabel = '核心套利池（规则④税后达标）';
     maxRecommendedLotsPerAccount = null;
     suggestedPortfolioWeightPct = '8% ~ 15%（可作主力底仓）';
-    actionSummary =
-      '完美契合规则④：1年内到期 + 100~110元 + 0~5%正收益 + 可偿债，等价于“时间价值为负的看涨期权”，攻守兼备。';
+    actionSummary = `扣税费后仍享 +${netYtm.toFixed(2)}% 实际年化正收益（1年内到期 + 100~110元 + 可偿债），真正构成“时间价值为负的看涨期权”。`;
   } else if (
-    bond.ytm >= 2 &&
-    bond.ytm <= 10 &&
+    netYtm >= 2 &&
+    netYtm <= 10 &&
     bond.price <= 115 &&
     bond.balanceSheetRepayable !== 'distressed' &&
     (repayable || (bond.assetBacking === 'heavy_valuable' && bond.revenueScale === 'large_stable'))
   ) {
     tier = 'credit_sweet_spot';
-    tierLabel = '高性价比博弈池（2~10% YTM）';
+    tierLabel = '高性价比博弈池（税后2~10%）';
     maxRecommendedLotsPerAccount = null;
     suggestedPortfolioWeightPct = '4% ~ 8%（分散配置）';
-    actionSummary =
-      '契合规则③与⑤：企业质地略有瑕疵但偿债能力相对可控或具重资产/白衣骑士托底，2~10%正收益提供厚实安全垫，适合多只分散摊大饼。';
+    actionSummary = `扣除 20% 个人税与佣金后实际年化 +${netYtm.toFixed(2)}%，质地略有瑕疵但偿债可控或具重资产托底，适合多只分散摊大饼。`;
   } else {
     tier = 'watchlist_other';
     tierLabel = '观察区（待条件触发）';
     maxRecommendedLotsPerAccount = null;
     suggestedPortfolioWeightPct = '0% ~ 3%（暂作观察）';
-    if (bond.ytm < 0) {
-      riskFlags.push(`当前到期收益率为负 (${bond.ytm.toFixed(2)}%)，缺少到期保底正收益保护`);
+    if (netYtm < 0) {
+      riskFlags.push(
+        `扣税费后到期实际年化为负 (${netYtm.toFixed(2)}%，税前 ${taxMetrics.preTaxYtm.toFixed(2)}%)，存在到期税后亏本风险`
+      );
     }
     if (bond.price > 110) {
       riskFlags.push(`现价 ${bond.price.toFixed(2)} 元超出 100~110 元安全击球带`);
     }
     if (bond.remainingYears > 1) {
-      riskFlags.push(`剩余期限 ${bond.remainingYears.toFixed(2)} 年超过 1 年临期窗口，估值波动暴露更长`);
+      riskFlags.push(`剩余期限 ${bond.remainingYears.toFixed(2)} 年超过 1 年临期窗口`);
     }
     actionSummary =
-      '暂未同时满足 100~110 元、0~5% 正收益与 1 年内临期条件，建议放入观察池等待价格回落或临期窗口到来。';
+      '按税后实际收益测算暂未同时满足 100~110 元、0~5% 税后正收益与 1 年内临期条件，建议放入观察池。';
   }
 
   return {
@@ -348,6 +615,7 @@ export function evaluateBondStrategy(bond: ConvertibleBond): StrategyEvaluation 
     passedRule4Maturity,
     riskFlags,
     positiveDrivers,
+    taxMetrics,
   };
 }
 
@@ -375,7 +643,6 @@ export function parseJisiluText(raw: string): { bonds: ConvertibleBond[]; errors
   };
 
   lines.forEach((line, idx) => {
-    // 跳过表头行
     if (line.includes('代码') && (line.includes('转债') || line.includes('现价') || line.includes('收益率'))) {
       return;
     }
@@ -418,9 +685,13 @@ export function parseJisiluText(raw: string): { bonds: ConvertibleBond[]; errors
       premiumRate,
       convertPrice: convertPrice > 0 ? convertPrice : 10,
       bvps: bvps >= 0 ? bvps : 5,
-      stockPrice: convertPrice > 0 ? Number(((convertPrice * (price / 100)) / (1 + premiumRate / 100)).toFixed(2)) : 8,
+      stockPrice:
+        convertPrice > 0
+          ? Number(((convertPrice * (price / 100)) / (1 + premiumRate / 100)).toFixed(2))
+          : 8,
       remainingSizeYi: 10,
       rating: ytm > 10 ? 'A+' : ytm > 5 ? 'AA-' : 'AA',
+      hasPutClause: true,
       cashFlowTrend: ytm > 10 ? 'negative_cyclical' : 'positive_stable',
       revenueScale: 'large_stable',
       assetBacking: 'heavy_valuable',

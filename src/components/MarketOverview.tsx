@@ -15,11 +15,13 @@ import {
   evaluateBondStrategy,
   evaluateMarketPosition,
   MarketContext,
+  TaxFeeConfig,
 } from '../engine/strategyEngine';
 import { SyncMeta } from '../hooks/useBondStore';
 
 interface MarketOverviewProps {
   market: MarketContext;
+  taxConfig: TaxFeeConfig;
   onUpdateMarket: (next: MarketContext) => void;
   bonds: ConvertibleBond[];
   syncMeta: SyncMeta | null;
@@ -35,6 +37,7 @@ interface MarketOverviewProps {
 
 export const MarketOverview: React.FC<MarketOverviewProps> = ({
   market,
+  taxConfig,
   onUpdateMarket,
   bonds,
   syncMeta,
@@ -51,7 +54,7 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
 
   const evaluated = bonds.map((bond) => ({
     bond,
-    eval: evaluateBondStrategy(bond),
+    eval: evaluateBondStrategy(bond, taxConfig),
   }));
 
   const coreCount = evaluated.filter((x) => x.eval.tier === 'core_arbitrage').length;
@@ -65,7 +68,7 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
       if (a.eval.tier !== b.eval.tier) {
         return a.eval.tier === 'core_arbitrage' ? -1 : 1;
       }
-      return b.bond.ytm - a.bond.ytm;
+      return b.eval.taxMetrics.afterTaxYtm - a.eval.taxMetrics.afterTaxYtm;
     })
     .slice(0, 5);
 
@@ -442,7 +445,8 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
                           {bond.price.toFixed(2)}元
                         </div>
                         <div className="text-xs font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
-                          YTM +{bond.ytm.toFixed(2)}%
+                          税后 {ev.taxMetrics.afterTaxYtm >= 0 ? '+' : ''}
+                          {ev.taxMetrics.afterTaxYtm.toFixed(2)}%
                         </div>
                       </div>
                     </div>
