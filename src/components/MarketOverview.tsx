@@ -471,8 +471,17 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
                           </span>
                         )}
                       </span>
-                      <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums shrink-0">
-                        {bond.rating}
+                      <span className="font-mono tabular-nums shrink-0 text-[11px]">
+                        <span
+                          className={
+                            ev.taxMetrics.isBelowTargetMaturityBuyPrice
+                              ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }
+                        >
+                          {ev.taxMetrics.targetAfterTaxYtm}%买价≤
+                          {ev.taxMetrics.maxBuyPriceMaturity.toFixed(2)}元
+                        </span>
                       </span>
                     </div>
                   </button>

@@ -8,11 +8,14 @@ export interface TaxFeeConfig {
   taxRate: number;
   /** 买入券商佣金（单位：万分之几，如 0.5 表示万0.5 = 0.005%），转债免印花税与过户费 */
   commissionBp: number;
+  /** 目标保底税后年化收益率 (%)，默认 3.5%，用于反推最高买入价 */
+  targetAfterTaxYtm: number;
 }
 
 export const DEFAULT_TAX_FEE_CONFIG: TaxFeeConfig = {
   taxRate: 0.2,
   commissionBp: 0.5,
+  targetAfterTaxYtm: 3.5,
 };
 
 export interface ConvertibleBond {
@@ -75,6 +78,15 @@ export interface TaxAdjustedYieldMetrics {
   netPutProfitPerBond: number; // 回售税后净收益 (元/张，已扣佣金与税)
   netPutReturnPct: number; // 回售税后绝对收益率 (%)
   afterTaxPutYtm: number; // 回售税后估算年化收益率 (%)
+  // 保底目标税后年化（默认 3.5%）反推最高买入价
+  targetAfterTaxYtm: number; // 目标保底税后年化 (%)
+  maxBuyPriceMaturity: number; // 持有到期保底目标税后年化的最高买入价 (元，含税与佣金)
+  maturityPriceGap: number; // maxBuyPriceMaturity - 现价（>=0 表示现价已达标/便宜的元数；<0 表示偏贵）
+  maturityPriceGapPct: number; // 相对现价的安全垫/需回落幅度 (%)
+  isBelowTargetMaturityBuyPrice: boolean; // 当前现价是否 <= 到期保底最高买入价
+  maxBuyPricePut: number | null; // 条件回售保底目标税后年化的最高买入价 (元，无回售条款为 null)
+  putPriceGap: number | null; // maxBuyPricePut - 现价
+  isBelowTargetPutBuyPrice: boolean; // 当前现价是否 <= 回售保底最高买入价
 }
 
 export interface MarketContext {
@@ -127,7 +139,14 @@ export interface ScreenerFilters {
   excludeBadCashFlow: boolean;
   onlyWhiteKnightOrHighVol: boolean;
   searchQuery: string;
-  sortBy: 'ytm_desc' | 'ytm_asc' | 'put_ytm_desc' | 'price_asc' | 'maturity_asc' | 'white_knight_desc';
+  sortBy:
+    | 'ytm_desc'
+    | 'ytm_asc'
+    | 'put_ytm_desc'
+    | 'safety_margin_desc'
+    | 'price_asc'
+    | 'maturity_asc'
+    | 'white_knight_desc';
 }
 
 export interface PositionPlanItem {
@@ -180,6 +199,26 @@ export function solveCashflowIrr(
 }
 
 /**
+ * 按目标税后年化收益率 (%) 反推最高可买入裸价（已精确扣除买入佣金与税后现金流折现）
+ * 严格向下取整至 0.001 元，确保在该价格及以下买入实际税后年化 >= targetIrrPct
+ */
+export function computeMaxBuyPriceForTargetIrr(
+  afterTaxCashflows: { t: number; cf: number }[],
+  targetIrrPct: number,
+  commissionRate: number
+): number {
+  if (afterTaxCashflows.length === 0) return 0;
+  const r = targetIrrPct / 100;
+  if (r <= -0.95) return 0;
+  let pv = 0;
+  for (const item of afterTaxCashflows) {
+    pv += item.cf / Math.pow(1 + r, Math.max(0.005, item.t));
+  }
+  const rawMaxPrice = pv / (1 + Math.max(0, commissionRate));
+  return Math.max(0, Math.floor(rawMaxPrice * 1000) / 1000);
+}
+
+/**
  * 核心税费与实际收益计算引擎（严格遵循中国A股个人可转债到期赎回与回售扣税规则）
  * - 买入成本：现价 × (1 + 万分佣金)，免印花税与过户费
  * - 期间票息：每期票面利息按 20% 代扣个人所得税
@@ -192,6 +231,10 @@ export function computeAfterTaxYields(
 ): TaxAdjustedYieldMetrics {
   const taxRate = Math.max(0, Math.min(0.5, config.taxRate));
   const commissionRate = Math.max(0, config.commissionBp) / 10_000;
+  const targetAfterTaxYtm =
+    Number.isFinite(config.targetAfterTaxYtm) && config.targetAfterTaxYtm >= 0
+      ? config.targetAfterTaxYtm
+      : DEFAULT_TAX_FEE_CONFIG.targetAfterTaxYtm;
   const coupons = bond.coupons && bond.coupons.length >= 4 ? bond.coupons : [0.3, 0.5, 1.0, 1.5, 1.8, 2.0];
   const remainingYears = Math.max(0.01, bond.remainingYears);
 
@@ -303,6 +346,25 @@ export function computeAfterTaxYields(
   const netPutReturnPct = Number(((netPutProfitPerBond / effectiveBuyCost) * 100).toFixed(2));
   const afterTaxPutYtm = solveCashflowIrr(effectiveBuyCost, putFlows);
 
+  // 3. 保底目标税后年化（默认 3.5%）反推最高买入价
+  const maxBuyPriceMaturity = computeMaxBuyPriceForTargetIrr(
+    afterTaxFlows,
+    targetAfterTaxYtm,
+    commissionRate
+  );
+  const maturityPriceGap = Number((maxBuyPriceMaturity - bond.price).toFixed(3));
+  const maturityPriceGapPct =
+    bond.price > 0 ? Number(((maturityPriceGap / bond.price) * 100).toFixed(2)) : 0;
+  const isBelowTargetMaturityBuyPrice = bond.price <= maxBuyPriceMaturity + 0.0005;
+
+  const maxBuyPricePut = hasPutClause
+    ? computeMaxBuyPriceForTargetIrr(putFlows, targetAfterTaxYtm, commissionRate)
+    : null;
+  const putPriceGap =
+    maxBuyPricePut !== null ? Number((maxBuyPricePut - bond.price).toFixed(3)) : null;
+  const isBelowTargetPutBuyPrice =
+    hasPutClause && maxBuyPricePut !== null && bond.price <= maxBuyPricePut + 0.0005;
+
   return {
     buyFeePerBond,
     effectiveBuyCost: Number(effectiveBuyCost.toFixed(4)),
@@ -328,6 +390,14 @@ export function computeAfterTaxYields(
     netPutProfitPerBond,
     netPutReturnPct,
     afterTaxPutYtm,
+    targetAfterTaxYtm,
+    maxBuyPriceMaturity,
+    maturityPriceGap,
+    maturityPriceGapPct,
+    isBelowTargetMaturityBuyPrice,
+    maxBuyPricePut,
+    putPriceGap,
+    isBelowTargetPutBuyPrice,
   };
 }
 
@@ -398,6 +468,13 @@ export function evaluateBondStrategy(
   if (taxMetrics.redemptionTaxPerBond >= 2.0) {
     riskFlags.push(
       `高赎回税负提示：到期赎回价 ${bond.redemptionPrice} 元，个人持至到期需扣税 ${taxMetrics.redemptionTaxPerBond.toFixed(2)} 元/张，实际到期到手 ${taxMetrics.afterTaxRedemptionPrice.toFixed(2)} 元（税前 ${taxMetrics.preTaxYtm.toFixed(2)}% → 税后 ${netYtm.toFixed(2)}%）`
+    );
+  }
+
+  // 保底目标税后年化（默认 3.5%）最高买价达标提示
+  if (taxMetrics.isBelowTargetMaturityBuyPrice) {
+    positiveDrivers.push(
+      `现价 ${bond.price.toFixed(3)} 元低于保底 ${taxMetrics.targetAfterTaxYtm}% 税后年化最高买价 ${taxMetrics.maxBuyPriceMaturity.toFixed(2)} 元（安全垫 +${Math.max(0, taxMetrics.maturityPriceGap).toFixed(2)} 元）`
     );
   }
 

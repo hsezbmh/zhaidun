@@ -64,7 +64,10 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
   });
 
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [onlyBelowMaxBuyPrice, setOnlyBelowMaxBuyPrice] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  const targetFloorYtm = taxConfig.targetAfterTaxYtm ?? 3.5;
 
   const applyPreset = (mode: ScreenerFilters['presetMode']) => {
     setVisibleCount(PAGE_SIZE);
@@ -137,6 +140,7 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
         if (bond.price < filters.minPrice || bond.price > filters.maxPrice) return false;
         if (bond.remainingYears > filters.maxRemainingYears) return false;
         if (filters.excludeBadCashFlow && bond.cashFlowTrend === 'negative_shrinking') return false;
+        if (onlyBelowMaxBuyPrice && !ev.taxMetrics.isBelowTargetMaturityBuyPrice) return false;
         return true;
       })
       .sort((a, b) => {
@@ -147,6 +151,8 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
             return a.eval.taxMetrics.afterTaxYtm - b.eval.taxMetrics.afterTaxYtm;
           case 'put_ytm_desc':
             return b.eval.taxMetrics.afterTaxPutYtm - a.eval.taxMetrics.afterTaxPutYtm;
+          case 'safety_margin_desc':
+            return b.eval.taxMetrics.maturityPriceGapPct - a.eval.taxMetrics.maturityPriceGapPct;
           case 'price_asc':
             return a.bond.price - b.bond.price;
           case 'maturity_asc':
@@ -157,7 +163,7 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
             return 0;
         }
       });
-  }, [bonds, filters, taxConfig]);
+  }, [bonds, filters, taxConfig, onlyBelowMaxBuyPrice]);
 
   const displayedList = filteredList.slice(0, visibleCount);
 
@@ -215,23 +221,43 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
             </button>
           </div>
 
-          <label className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
-            <span>佣金(万分)</span>
-            <input
-              type="number"
-              min="0"
-              max="30"
-              step="0.5"
-              value={taxConfig.commissionBp}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 0 && v <= 50) {
-                  onUpdateTaxConfig({ ...taxConfig, commissionBp: v });
-                }
-              }}
-              className="w-16 min-h-[32px] px-2 py-0.5 text-xs font-mono tabular-nums text-right rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-900 dark:text-white"
-            />
-          </label>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+              <span>保底年化(%)</span>
+              <input
+                type="number"
+                min="0"
+                max="15"
+                step="0.5"
+                value={targetFloorYtm}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v >= 0 && v <= 20) {
+                    onUpdateTaxConfig({ ...taxConfig, targetAfterTaxYtm: v });
+                  }
+                }}
+                className="w-14 min-h-[32px] px-1.5 py-0.5 text-xs font-mono font-semibold tabular-nums text-right rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-[#0F4C81] dark:text-sky-300"
+              />
+            </label>
+
+            <label className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+              <span>佣金(万分)</span>
+              <input
+                type="number"
+                min="0"
+                max="30"
+                step="0.5"
+                value={taxConfig.commissionBp}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v >= 0 && v <= 50) {
+                    onUpdateTaxConfig({ ...taxConfig, commissionBp: v });
+                  }
+                }}
+                className="w-14 min-h-[32px] px-1.5 py-0.5 text-xs font-mono tabular-nums text-right rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D141F] text-slate-900 dark:text-white"
+              />
+            </label>
+          </div>
         </div>
 
         {/* 4 预设按钮 */}
@@ -288,6 +314,7 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
               className="w-full min-h-[40px] pl-8 pr-6 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0D141F] text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#0F4C81]"
             >
               <option value="ytm_desc">到期税后年化：高 → 低</option>
+              <option value="safety_margin_desc">保底买价安全垫：高 → 低</option>
               <option value="put_ytm_desc">回售税后年化：高 → 低</option>
               <option value="ytm_asc">到期税后年化：低 → 高</option>
               <option value="price_asc">转债现价：低 → 高</option>
@@ -295,6 +322,22 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
               <option value="white_knight_desc">白衣骑士分：高 → 低</option>
             </select>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setVisibleCount(PAGE_SIZE);
+              setOnlyBelowMaxBuyPrice((v) => !v);
+            }}
+            className={`inline-flex items-center justify-center gap-1 min-h-[40px] px-2.5 py-2 text-xs font-medium rounded-xl border transition-colors truncate ${
+              onlyBelowMaxBuyPrice
+                ? 'border-[#0F4C81] bg-[#0F4C81]/10 dark:border-sky-400 dark:bg-sky-950/40 text-[#0F4C81] dark:text-sky-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            {onlyBelowMaxBuyPrice && <Check className="w-3.5 h-3.5 shrink-0" />}
+            <span className="truncate">≤{targetFloorYtm}%买价</span>
+          </button>
 
           <button
             type="button"
@@ -327,7 +370,7 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
           <button
             type="button"
             onClick={onOpenAddModal}
-            className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 min-h-[40px] px-3.5 py-2 text-xs font-medium rounded-xl bg-[#0F4C81] text-white hover:bg-[#0c3d68] transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1 min-h-[40px] px-3.5 py-2 text-xs font-medium rounded-xl bg-[#0F4C81] text-white hover:bg-[#0c3d68] transition-colors whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
             手动录入
@@ -430,7 +473,7 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
                 <thead>
                   <tr className="border-b border-slate-100 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-[#0E1520]">
                     <th className="py-3 pl-5 pr-3">转债 / 正股</th>
-                    <th className="py-3 px-3 text-right">现价(元)</th>
+                    <th className="py-3 px-3 text-right">现价 / {targetFloorYtm}%最高买价</th>
                     <th className="py-3 px-3 text-right">到期税后YTM / 税前</th>
                     <th className="py-3 px-3 text-right">回售税后收益</th>
                     <th className="py-3 px-3 text-right">剩余年限</th>
@@ -464,8 +507,22 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
                             {bond.stockName} · 赎回税 {tm.redemptionTaxPerBond.toFixed(2)}元 · {bond.rating}
                           </div>
                         </td>
-                        <td className="py-3.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
-                          {bond.price.toFixed(2)}
+                        <td className="py-3.5 px-3 text-right">
+                          <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                            {bond.price.toFixed(2)}
+                          </div>
+                          <div
+                            className={`text-[11px] font-mono tabular-nums ${
+                              tm.isBelowTargetMaturityBuyPrice
+                                ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            ≤{tm.maxBuyPriceMaturity.toFixed(2)}
+                            {tm.isBelowTargetMaturityBuyPrice
+                              ? ' 达标'
+                              : ` 贵${Math.abs(tm.maturityPriceGap).toFixed(2)}`}
+                          </div>
                         </td>
                         <td className="py-3.5 px-3 text-right">
                           <div
@@ -583,13 +640,17 @@ export const BondScreener: React.FC<BondScreenerProps> = ({
 
                     <div className="mt-2 flex items-center justify-between gap-2 text-xs">
                       <span className={`truncate ${tierTextStyle(ev.tier)}`}>{ev.tierLabel}</span>
-                      <span className="inline-flex items-center gap-1 text-slate-400 shrink-0">
-                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                          {tm.hasPutClause && tm.netPutProfitPerBond > 0
-                            ? `回售税后+${tm.netPutReturnPct.toFixed(1)}%`
-                            : `扣税${tm.totalMaturityTax.toFixed(1)}元`}
+                      <span className="inline-flex items-center gap-1 shrink-0">
+                        <span
+                          className={`font-mono tabular-nums ${
+                            tm.isBelowTargetMaturityBuyPrice
+                              ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {targetFloorYtm}%买价≤{tm.maxBuyPriceMaturity.toFixed(2)}元
                         </span>
-                        <ChevronRight className="w-4 h-4" />
+                        <ChevronRight className="w-4 h-4 text-slate-400" />
                       </span>
                     </div>
                   </button>

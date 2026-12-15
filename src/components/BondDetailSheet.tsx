@@ -173,6 +173,94 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
               </div>
             </div>
 
+            {/* 保底目标税后年化（默认 3.5%）最高买入价测算条 */}
+            <div
+              className={`rounded-lg border p-3 space-y-2 ${
+                tm.isBelowTargetMaturityBuyPrice
+                  ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-900'
+                  : 'bg-white dark:bg-[#121A26] border-slate-200/80 dark:border-slate-800'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                  保底 {tm.targetAfterTaxYtm}% 税后年化 · 最高买入价
+                </span>
+                <div className="flex items-center gap-1 text-[11px]">
+                  {[3, 3.5, 4, 5].map((rate) => {
+                    const active = Math.abs(tm.targetAfterTaxYtm - rate) < 0.05;
+                    return (
+                      <button
+                        key={rate}
+                        type="button"
+                        onClick={() =>
+                          onUpdateTaxConfig({ ...taxConfig, targetAfterTaxYtm: rate })
+                        }
+                        className={`px-1.5 py-0.5 rounded font-mono tabular-nums transition-colors ${
+                          active
+                            ? 'bg-[#0F4C81] text-white font-semibold'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {rate}%
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div className="flex items-center justify-between sm:block rounded-md bg-white/80 dark:bg-[#0D141F]/80 px-2.5 py-2 border border-slate-200/60 dark:border-slate-800/80">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    到期保底最高买价
+                  </div>
+                  <div className="text-right sm:text-left sm:mt-0.5">
+                    <span className="text-base font-bold font-mono tabular-nums text-[#0F4C81] dark:text-sky-300">
+                      {tm.maxBuyPriceMaturity.toFixed(3)}元
+                    </span>
+                    <div
+                      className={`text-[11px] font-mono tabular-nums ${
+                        tm.isBelowTargetMaturityBuyPrice
+                          ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                          : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {tm.isBelowTargetMaturityBuyPrice
+                        ? `现价已达标（便宜 ${Math.max(0, tm.maturityPriceGap).toFixed(2)}元）`
+                        : `现价偏贵 ${Math.abs(tm.maturityPriceGap).toFixed(2)}元（需跌 ${Math.abs(tm.maturityPriceGapPct).toFixed(2)}%）`}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between sm:block rounded-md bg-white/80 dark:bg-[#0D141F]/80 px-2.5 py-2 border border-slate-200/60 dark:border-slate-800/80">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    回售保底最高买价
+                  </div>
+                  <div className="text-right sm:text-left sm:mt-0.5">
+                    {tm.maxBuyPricePut !== null ? (
+                      <>
+                        <span className="text-base font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                          {tm.maxBuyPricePut.toFixed(3)}元
+                        </span>
+                        <div
+                          className={`text-[11px] font-mono tabular-nums ${
+                            tm.isBelowTargetPutBuyPrice
+                              ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {tm.isBelowTargetPutBuyPrice
+                            ? `回售亦达标（便宜 ${Math.max(0, tm.putPriceGap ?? 0).toFixed(2)}元）`
+                            : `现价高于回售买价 ${Math.abs(tm.putPriceGap ?? 0).toFixed(2)}元`}
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-xs text-slate-400">无有条件回售条款</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {/* 到期赎回实际收益 */}
               <div className="rounded-lg bg-white dark:bg-[#121A26] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1.5 min-w-0">
