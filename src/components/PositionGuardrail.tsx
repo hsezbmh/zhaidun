@@ -52,8 +52,7 @@ export const PositionGuardrail: React.FC<PositionGuardrailProps> = ({
         const tm = ev.taxMetrics;
         const marketValueWan = (item.lots * bond.price) / 10000;
         const lotsPerAccount = item.lots / Math.max(1, item.accounts);
-        const isHighRisk =
-          ev.tier === 'entertainment_cap' || tm.afterTaxYtm > 10 || tm.preTaxYtm > 12;
+        const isHighRisk = ev.tier === 'entertainment_cap' || tm.afterTaxYtm > 10;
         const violatesEntertainmentCap =
           isHighRisk && lotsPerAccount > ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT;
         const violatesFundamentalRule = ev.tier === 'fundamental_exclude';

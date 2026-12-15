@@ -3,6 +3,8 @@ export type RevenueScale = 'large_stable' | 'medium_stable' | 'shrinking' | 'sev
 export type AssetBacking = 'heavy_valuable' | 'moderate' | 'light_or_impaired';
 export type IndustryVolatility = 'high_cyclical' | 'high_tech' | 'medium' | 'low_defensive';
 
+export type RedemptionTaxMode = 'full_excess' | 'last_coupon_only';
+
 export interface TaxFeeConfig {
   /** 个人所得税率：A股个人投资者可转债票息及到期赎回溢价部分固定 20% (0.20)，机构/免税可设为 0 */
   taxRate: number;
@@ -10,12 +12,15 @@ export interface TaxFeeConfig {
   commissionBp: number;
   /** 目标保底税后年化收益率 (%)，默认 3.5%，用于反推最高买入价 */
   targetAfterTaxYtm: number;
+  /** 到期赎回扣税基数：full_excess = 超面值100部分全额扣20%（保守/中登通用与集思录默认）；last_coupon_only = 仅对最后一年票面利息扣20% */
+  redemptionTaxMode?: RedemptionTaxMode;
 }
 
 export const DEFAULT_TAX_FEE_CONFIG: TaxFeeConfig = {
   taxRate: 0.2,
   commissionBp: 0.5,
   targetAfterTaxYtm: 3.5,
+  redemptionTaxMode: 'full_excess',
 };
 
 export interface ConvertibleBond {
@@ -87,6 +92,12 @@ export interface TaxAdjustedYieldMetrics {
   maxBuyPricePut: number | null; // 条件回售保底目标税后年化的最高买入价 (元，无回售条款为 null)
   putPriceGap: number | null; // maxBuyPricePut - 现价
   isBelowTargetPutBuyPrice: boolean; // 当前现价是否 <= 回售保底最高买入价
+  // 透明度字段（用于向用户展示精确公式与口径）
+  remainingDays: number; // 精确剩余自然日
+  usesSimpleAnnualization: boolean; // 剩余 <=1 年单笔现金流采用中债/集思录标准单利年化
+  redemptionTaxBase: number; // 到期赎回计税基数 (元)
+  lastYearCoupon: number; // 最后一年票面利率 (%)
+  redemptionTaxMode: RedemptionTaxMode; // 当前使用的赎回扣税口径
 }
 
 export interface MarketContext {
@@ -165,7 +176,10 @@ export const DEFAULT_MARKET_CONTEXT: MarketContext = {
 export const ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT = 500;
 
 /**
- * 求解现金流内部收益率 IRR (%)
+ * 求解现金流到期收益率 YTM (%)
+ * 严格遵循中国债券市场（中债/交易所/集思录）通用标准：
+ * - 剩余年限 <= 1 年且仅剩最后一笔兑付现金流：采用单利年化 (cf - cost) / cost / t
+ * - 剩余年限 > 1 年或含多笔未来付息现金流：采用复利内部收益率 IRR
  */
 export function solveCashflowIrr(
   cost: number,
@@ -176,8 +190,11 @@ export function solveCashflowIrr(
   if (cashflows.length === 1) {
     const { t, cf } = cashflows[0];
     if (t <= 0.005 || cf <= 0) return 0;
-    const irr = (Math.pow(cf / cost, 1 / t) - 1) * 100;
-    return Number(Math.max(-95, Math.min(200, irr)).toFixed(2));
+    const rawRate =
+      t <= 1.0
+        ? ((cf - cost) / cost / t) * 100
+        : (Math.pow(cf / cost, 1 / t) - 1) * 100;
+    return Number(Math.max(-95, Math.min(200, rawRate)).toFixed(2));
   }
 
   let lo = -0.88;
@@ -200,6 +217,8 @@ export function solveCashflowIrr(
 
 /**
  * 按目标税后年化收益率 (%) 反推最高可买入裸价（已精确扣除买入佣金与税后现金流折现）
+ * - 剩余 <= 1 年单笔现金流：与中债/集思录单利公式严格互逆 PV = cf / (1 + r * t)
+ * - 其余多期现金流：采用复利折现 PV = sum(cf / (1 + r)^t)
  * 严格向下取整至 0.001 元，确保在该价格及以下买入实际税后年化 >= targetIrrPct
  */
 export function computeMaxBuyPriceForTargetIrr(
@@ -210,19 +229,46 @@ export function computeMaxBuyPriceForTargetIrr(
   if (afterTaxCashflows.length === 0) return 0;
   const r = targetIrrPct / 100;
   if (r <= -0.95) return 0;
+
   let pv = 0;
-  for (const item of afterTaxCashflows) {
-    pv += item.cf / Math.pow(1 + r, Math.max(0.005, item.t));
+  if (afterTaxCashflows.length === 1 && afterTaxCashflows[0].t <= 1.0) {
+    const { t, cf } = afterTaxCashflows[0];
+    pv = cf / (1 + r * Math.max(0.005, t));
+  } else {
+    for (const item of afterTaxCashflows) {
+      pv += item.cf / Math.pow(1 + r, Math.max(0.005, item.t));
+    }
   }
   const rawMaxPrice = pv / (1 + Math.max(0, commissionRate));
   return Math.max(0, Math.floor(rawMaxPrice * 1000) / 1000);
 }
 
 /**
+ * 按北京时间（UTC+8）自然日差计算精确剩余天数，与集思录 year_left (= days / 365) 完全对齐
+ */
+function resolveExactRemainingDaysAndYears(
+  expireDate?: string,
+  fallbackYears = 1
+): { remainingDays: number; remainingYears: number } {
+  if (expireDate && /^\d{4}-\d{2}-\d{2}/.test(expireDate)) {
+    const [y, m, d] = expireDate.slice(0, 10).split('-').map(Number);
+    const nowBj = new Date(Date.now() + 8 * 3600 * 1000);
+    const todayUtc = Date.UTC(nowBj.getUTCFullYear(), nowBj.getUTCMonth(), nowBj.getUTCDate());
+    const expUtc = Date.UTC(y, m - 1, d);
+    const diffDays = Math.round((expUtc - todayUtc) / (24 * 3600 * 1000));
+    if (diffDays > 0 && Math.abs(diffDays / 365 - fallbackYears) < 0.05) {
+      return { remainingDays: diffDays, remainingYears: diffDays / 365 };
+    }
+  }
+  const safeYears = Math.max(0.01, fallbackYears);
+  return { remainingDays: Math.max(1, Math.round(safeYears * 365)), remainingYears: safeYears };
+}
+
+/**
  * 核心税费与实际收益计算引擎（严格遵循中国A股个人可转债到期赎回与回售扣税规则）
  * - 买入成本：现价 × (1 + 万分佣金)，免印花税与过户费
  * - 期间票息：每期票面利息按 20% 代扣个人所得税
- * - 到期赎回：超出 100 元面值部分 (赎回价 - 100) 全额按 20% 扣个人所得税
+ * - 到期赎回：默认按超出 100 元面值部分 (赎回价 - 100) 全额按 20% 扣个人所得税（支持切换仅末年票息扣税对比）
  * - 条件回售：100 元本金免税，当期应计利息按 20% 扣个人所得税
  */
 export function computeAfterTaxYields(
@@ -235,8 +281,12 @@ export function computeAfterTaxYields(
     Number.isFinite(config.targetAfterTaxYtm) && config.targetAfterTaxYtm >= 0
       ? config.targetAfterTaxYtm
       : DEFAULT_TAX_FEE_CONFIG.targetAfterTaxYtm;
+  const redemptionTaxMode: RedemptionTaxMode = config.redemptionTaxMode ?? 'full_excess';
   const coupons = bond.coupons && bond.coupons.length >= 4 ? bond.coupons : [0.3, 0.5, 1.0, 1.5, 1.8, 2.0];
-  const remainingYears = Math.max(0.01, bond.remainingYears);
+  const { remainingDays, remainingYears } = resolveExactRemainingDaysAndYears(
+    bond.expireDate,
+    bond.remainingYears
+  );
 
   const buyFeePerBond = Number((bond.price * commissionRate).toFixed(4));
   const effectiveBuyCost = bond.price + buyFeePerBond;
@@ -244,6 +294,7 @@ export function computeAfterTaxYields(
   // 1. 构建未来现金流（税前 & 税后）
   const fullFutureCoupons = Math.max(0, Math.ceil(remainingYears) - 1);
   const totalYears = coupons.length || 6;
+  const lastYearCoupon = coupons[totalYears - 1] ?? 2.0;
 
   const preTaxFlows: { t: number; cf: number }[] = [];
   const afterTaxFlows: { t: number; cf: number }[] = [];
@@ -264,14 +315,19 @@ export function computeAfterTaxYields(
     }
   }
 
-  // 到期赎回价超出 100 元面值的部分按 taxRate (20%) 征税
+  // 到期赎回计税基数：默认保守取 (赎回价 - 100) 全额，或按用户切换仅对最后一年票息计税
   const redemptionExcess = Math.max(0, bond.redemptionPrice - 100);
-  const redemptionTaxPerBond = Number((redemptionExcess * taxRate).toFixed(3));
+  const redemptionTaxBase =
+    redemptionTaxMode === 'last_coupon_only'
+      ? Math.min(redemptionExcess, lastYearCoupon)
+      : redemptionExcess;
+  const redemptionTaxPerBond = Number((redemptionTaxBase * taxRate).toFixed(3));
   const afterTaxRedemptionPrice = Number((bond.redemptionPrice - redemptionTaxPerBond).toFixed(3));
 
   preTaxFlows.push({ t: remainingYears, cf: bond.redemptionPrice });
   afterTaxFlows.push({ t: remainingYears, cf: afterTaxRedemptionPrice });
 
+  const usesSimpleAnnualization = afterTaxFlows.length === 1 && remainingYears <= 1.0;
   const preTaxYtm = solveCashflowIrr(bond.price, preTaxFlows);
   const afterTaxYtm = solveCashflowIrr(effectiveBuyCost, afterTaxFlows);
 
@@ -398,6 +454,11 @@ export function computeAfterTaxYields(
     maxBuyPricePut,
     putPriceGap,
     isBelowTargetPutBuyPrice,
+    remainingDays,
+    usesSimpleAnnualization,
+    redemptionTaxBase: Number(redemptionTaxBase.toFixed(3)),
+    lastYearCoupon,
+    redemptionTaxMode,
   };
 }
 
@@ -610,13 +671,13 @@ export function evaluateBondStrategy(
   let maxRecommendedLotsPerAccount: number | null = null;
   let suggestedPortfolioWeightPct = '观望';
 
-  if (netYtm > 10 || taxMetrics.preTaxYtm > 12) {
+  if (netYtm > 10) {
     tier = 'entertainment_cap';
     tierLabel = '娱乐仓警戒（高违约定价）';
     maxRecommendedLotsPerAccount = ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT;
     suggestedPortfolioWeightPct = '单户 ≤ 500张（娱乐仓）';
     riskFlags.unshift(
-      `税后实际到期年化高达 ${netYtm.toFixed(2)}%（税前 ${taxMetrics.preTaxYtm.toFixed(2)}%），市场已计入到期还不起钱的违约风险`
+      `税后实际到期年化高达 ${netYtm.toFixed(2)}% > 10%（税前 ${taxMetrics.preTaxYtm.toFixed(2)}%），市场已计入到期还不起钱的违约风险`
     );
     actionSummary =
       '严禁大体量介入！属于高违约定价区（如闻泰/美锦/三房类），若博弈超跌或回售反转，单户严格封顶 500 张娱乐即可。';

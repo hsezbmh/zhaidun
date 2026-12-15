@@ -173,6 +173,42 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
               </div>
             </div>
 
+            {taxConfig.taxRate > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>
+                  赎回扣税口径（剩 {tm.remainingDays} 天 · {tm.usesSimpleAnnualization ? '<1年单利年化' : '复利IRR'}）
+                </span>
+                <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121A26] p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateTaxConfig({ ...taxConfig, redemptionTaxMode: 'full_excess' })
+                    }
+                    className={`px-2 py-0.5 rounded font-medium transition-colors ${
+                      tm.redemptionTaxMode === 'full_excess'
+                        ? 'bg-[#0F4C81] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    超100全额扣税(保守)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateTaxConfig({ ...taxConfig, redemptionTaxMode: 'last_coupon_only' })
+                    }
+                    className={`px-2 py-0.5 rounded font-medium transition-colors ${
+                      tm.redemptionTaxMode === 'last_coupon_only'
+                        ? 'bg-[#0F4C81] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    仅末年票息扣税
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* 保底目标税后年化（默认 3.5%）最高买入价测算条 */}
             <div
               className={`rounded-lg border p-3 space-y-2 ${
@@ -296,7 +332,9 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500">到期赎回扣税</span>
+                    <span className="text-slate-500">
+                      赎回扣税({tm.redemptionTaxBase.toFixed(1)}×{taxPctLabel})
+                    </span>
                     <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
                       -{tm.redemptionTaxPerBond.toFixed(2)}元
                     </span>
@@ -334,7 +372,7 @@ export const BondDetailSheet: React.FC<BondDetailSheetProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 text-slate-400">
-                    <span>对比：税前YTM</span>
+                    <span>对比：税前YTM({tm.usesSimpleAnnualization ? '单利' : 'IRR'})</span>
                     <span className="font-mono tabular-nums">
                       {tm.preTaxYtm >= 0 ? '+' : ''}
                       {tm.preTaxYtm.toFixed(2)}%

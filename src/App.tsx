@@ -81,10 +81,7 @@ export default function App() {
       const b = map.get(p.bondId);
       if (!b) return false;
       const ev = evaluateBondStrategy(b, taxConfig);
-      const isHighRisk =
-        ev.tier === 'entertainment_cap' ||
-        ev.taxMetrics.afterTaxYtm > 10 ||
-        ev.taxMetrics.preTaxYtm > 12;
+      const isHighRisk = ev.tier === 'entertainment_cap' || ev.taxMetrics.afterTaxYtm > 10;
       return (
         ev.tier === 'fundamental_exclude' ||
         (isHighRisk && p.lots / Math.max(1, p.accounts) > ENTERTAINMENT_MAX_LOTS_PER_ACCOUNT)

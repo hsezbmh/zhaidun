@@ -105,11 +105,14 @@ function computePreTaxYtm(
   }
   cashflows.push({ t: remainingYears, cf: redemptionPrice });
 
-  // 如果仅有一笔现金流，直接解析求解
+  // 仅剩最后一笔现金流：剩余 <= 1 年按中债/集思录标准单利年化，> 1 年按复利年化
   if (cashflows.length === 1) {
     const ratio = redemptionPrice / price;
     if (ratio <= 0) return 0;
-    const ytm = (Math.pow(ratio, 1 / remainingYears) - 1) * 100;
+    const ytm =
+      remainingYears <= 1.0
+        ? ((redemptionPrice - price) / price / remainingYears) * 100
+        : (Math.pow(ratio, 1 / remainingYears) - 1) * 100;
     return Number(Math.max(-95, Math.min(200, ytm)).toFixed(2));
   }
 
@@ -326,15 +329,24 @@ export async function fetchLiveConvertibleMarket(): Promise<LiveMarketPayload> {
       : '';
     const stockQuote = stockSym ? quoteMap.get(stockSym) : undefined;
 
-    const expDate = new Date(row.EXPIRE_DATE!.replace(' ', 'T'));
-    const remainingYears = Math.max(
-      0.01,
-      Number(((expDate.getTime() - now.getTime()) / (365.25 * 24 * 3600 * 1000)).toFixed(2))
-    );
+    const [ey, em, ed] = row.EXPIRE_DATE!.slice(0, 10).split('-').map(Number);
+    const nowBj = new Date(now.getTime() + 8 * 3600 * 1000);
+    const todayUtc = Date.UTC(nowBj.getUTCFullYear(), nowBj.getUTCMonth(), nowBj.getUTCDate());
+    const expUtc = Date.UTC(ey, em - 1, ed);
+    const exactDays = Math.max(1, Math.round((expUtc - todayUtc) / (24 * 3600 * 1000)));
+    const remainingYears = Math.max(0.003, Number((exactDays / 365).toFixed(3)));
 
     const redemptionPrice = parseRedemptionPrice(row.REDEEM_CLAUSE, row.INTEREST_RATE_EXPLAIN);
     const coupons = parseCouponRates(row.INTEREST_RATE_EXPLAIN);
     const ytm = computePreTaxYtm(bondQuote.price, redemptionPrice, remainingYears, coupons);
+    // 用个人20%保守税后到期收益率估算信用风险层级，避免高赎回价临期债（如118元江山转债）因税前虚高被误标为违约高危
+    const afterTaxRed = redemptionPrice - Math.max(0, redemptionPrice - 100) * 0.2;
+    const estAfterTaxYtm = computePreTaxYtm(
+      bondQuote.price * 1.00005,
+      afterTaxRed,
+      remainingYears,
+      coupons.map((c) => c * 0.8)
+    );
 
     const convertPrice =
       latestConvertPriceMap.get(row.SECURITY_CODE) ||
@@ -358,7 +370,7 @@ export async function fetchLiveConvertibleMarket(): Promise<LiveMarketPayload> {
     const marketCapYi = stockQuote?.marketCapYi || 0;
     const fundamentals = inferInitialFundamentals({
       rating,
-      ytm,
+      ytm: estAfterTaxYtm,
       isST,
       marketCapYi,
     });
